@@ -5,11 +5,13 @@ import json
 import pytest
 from pydantic import ValidationError
 
+from bookkeeping_assistant import messages
 from bookkeeping_assistant.matching import DocumentExclusion
 from bookkeeping_assistant.messages import (
     DOCUMENT_EXCLUSION_CODES,
     LEFT_TO_RIGHT_ISOLATE,
     POP_DIRECTIONAL_ISOLATE,
+    Catalog,
     Locale,
     MissingMessageError,
     finding_explanation_key,
@@ -48,10 +50,20 @@ def test_rtl_catalog_isolates_every_substituted_value() -> None:
     )
 
 
-def test_missing_key_in_locale_falls_back_to_english() -> None:
+def test_missing_key_in_locale_falls_back_to_english(monkeypatch: pytest.MonkeyPatch) -> None:
     key = finding_title_key(FindingMessage.UNMATCHED_DOCUMENT)
+    english = messages.load_catalog(Locale.EN)
+    partial_hebrew = parse_catalog(
+        _catalog_text({"report.disclaimer": "הבהרה"}, locale="he", direction="rtl")
+    )
 
-    assert render(key, locale=Locale.HE) == render(key, locale=Locale.EN)
+    def fake_load(locale: Locale) -> Catalog:
+        return partial_hebrew if locale is Locale.HE else english
+
+    monkeypatch.setattr(messages, "load_catalog", fake_load)
+
+    assert render("report.disclaimer", locale=Locale.HE) == "הבהרה"
+    assert render(key, locale=Locale.HE) == english.messages[key]
 
 
 def test_unknown_key_raises() -> None:
