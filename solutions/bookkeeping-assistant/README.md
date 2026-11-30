@@ -1,6 +1,6 @@
 # Bookkeeping Exception Assistant
 
-> **Status: Phase 4 of 7 (deterministic matching engine).** Not yet runnable
+> **Status: Phase 5 of 7 (review rules and report).** Not yet runnable
 > as a service, and there is no OpenAI integration yet.
 
 A local tool for independent US bookkeeping firms. You give it one client's bank-transaction
@@ -57,19 +57,52 @@ src/bookkeeping_assistant/
     base.py     Extractor protocol and FakeExtractor (offline, fixtures keyed by SHA-256)
   normalization.py  deterministic parsing of extracted fields into NormalizedDocument
   matching.py   deterministic scoring and conservative one-to-one assignment
+  profiles.py   account profile (currency) and declared regional format
+  messages.py   message catalog loading and rendering (English and Hebrew)
+  locales/      en.json, he.json: reviewer-facing wording per report language
+  text.py       language-agnostic text handling (Unicode normalization, scripts)
+  validation.py review rules that produce findings
+  review.py     builds the ReviewReport
+docs/         contracts, report contract, RTL UI requirements
 tests/unit/   unit tests for the above
 tests/fixtures/  synthetic test data only
 ```
 
+## Language and locale support
+
+Three things are kept separate:
+
+- **Account currency**: `USD` or `ILS`. Every transaction is in this currency. Nothing is ever
+  converted; documents in another currency are not matched. An ILS account requires explicit
+  money thresholds (there are no ILS defaults).
+- **Regional format**, declared by the user and never guessed: date order (`mdy` or `dmy`),
+  CSV encoding (`utf-8`, `utf-16` or `windows-1255`) and number format (`1,234.56`). CSV
+  column names must be in English.
+- **Report locale**: `en` or `he`. It changes the wording of the report only, never parsing,
+  matching or findings.
+
+Support levels:
+
+- **Hebrew and English: supported**, meaning the acceptance suite in `tests/acceptance/` passes: all supported Hebrew
+  scenarios pass, there are zero false matches on the negative controls, the golden scenarios
+  pass (including shuffled and NFD variants), and there is no English regression.
+- **Arabic, Russian, Chinese and other scripts: preservation only.** Text is preserved end to
+  end. There is no claim about match quality.
+
+Not supported yet: transliteration between scripts (vendor names in different scripts are not
+compared), Hebrew CSV column headers, other currencies and currency conversion, decimal-comma
+number formats, non-English month names, and a right-to-left UI (the report JSON is ready for
+one; see `docs/rtl-ui-requirements.md`). See also `docs/report-contract.md`.
+
 ## Transactions CSV format
 
-UTF-8 (a BOM is fine), with a header row. Column names are case-insensitive; order does not matter.
+Encoded as declared in the regional format (`utf-8` by default, a BOM is fine; `utf-16` or `windows-1255`), with a header row. Column names are case-insensitive; order does not matter.
 
 | Column | Required | Format |
 |---|---|---|
-| `date` | yes | `YYYY-MM-DD` or `MM/DD/YYYY` (US month-first) |
+| `date` | yes | `YYYY-MM-DD`, or `MM/DD/YYYY` / `DD/MM/YYYY` according to the declared date order (`mdy` by default) |
 | `description` | yes | non-empty text |
-| `amount` | yes | US format; negative = money out. `$`, `1,234.56`, and `(12.00)` accepted |
+| `amount` | yes | US format; negative = money out. `$`, `1,234.56`, and `(12.00)` accepted; U+2212 minus and trailing minus (`45.90-`) are accepted; symbols other than `$` are rejected |
 | `transaction_id` | no | 1-64 chars: letters, digits, `. _ : -`. Must be unique. If blank, an ID is derived from the line number |
 
 Extra columns are kept as evidence but otherwise ignored. Limits: 5 MB, 2,000 rows. Documents: PDF, PNG, or JPEG (detected by file signature), up to 25 files of 10 MB each. Byte-identical uploads are processed once and reported as duplicates.
