@@ -38,7 +38,7 @@ from bookkeeping_assistant.ingestion import (
     ingest_documents,
     parse_transactions_csv,
 )
-from bookkeeping_assistant.matching import match_transactions
+from bookkeeping_assistant.matching import MatchingOutcome, match_transactions
 from bookkeeping_assistant.models import BankTransaction
 from bookkeeping_assistant.normalization import normalize_extraction, normalize_vendor
 from bookkeeping_assistant.profiles import AccountProfile, CsvEncoding, DateOrder, RegionalFormat
@@ -233,7 +233,7 @@ def _transactions(specs: list[dict[str, Any]]) -> list[BankTransaction]:
     ]
 
 
-def _op_match(case: Case) -> None:
+def _run_match(case: Case) -> MatchingOutcome:
     date_order = DateOrder(case.get("date_order", "mdy"))
     null_fields: list[str] = case.get("null_fields", [])
     documents = [
@@ -243,9 +243,13 @@ def _op_match(case: Case) -> None:
         )
         for spec in case["documents"]
     ]
-    outcome = match_transactions(
+    return match_transactions(
         _transactions(case["transactions"]), documents, _config(case, date_order)
     )
+
+
+def _op_match(case: Case) -> None:
+    outcome = _run_match(case)
     results = {r.transaction_id: r for r in outcome.results}
     for expected in case.get("expect", []):
         result = results[expected["txn"]]
@@ -380,3 +384,31 @@ def test_scenario(scenario: dict[str, Any]) -> None:
         except BaseException as exc:
             exc.add_note(f"{scenario['id']} case {index} ({case['op']}): {case.get('note', '')}")
             raise
+
+
+NEGATIVE_CONTROL_SCENARIOS: Final = ("ML-23", "ML-24", "ML-25", "ML-28")
+
+
+def _negative_cases() -> list[tuple[str, Case]]:
+    """Match cases of the negative-control scenarios whose expectation is "not MATCHED"."""
+    found = []
+    for scenario in load_manifest():
+        if scenario["id"] not in NEGATIVE_CONTROL_SCENARIOS:
+            continue
+        for case in scenario["cases"]:
+            if case["op"] == "match" and all(e.get("status") != "matched" for e in case["expect"]):
+                found.append((scenario["id"], case))
+    return found
+
+
+def test_zero_false_matched_across_all_negative_controls() -> None:
+    controls = _negative_cases()
+    assert len(controls) >= 15, "negative controls were removed from the manifest"
+    assert {scenario_id for scenario_id, _ in controls} == set(NEGATIVE_CONTROL_SCENARIOS)
+    false_matches = [
+        (scenario_id, result.transaction_id)
+        for scenario_id, case in controls
+        for result in _run_match(case).results
+        if result.status.value == "matched"
+    ]
+    assert false_matches == []

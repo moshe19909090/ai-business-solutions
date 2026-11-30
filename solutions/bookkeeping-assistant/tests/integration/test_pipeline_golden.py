@@ -3,8 +3,6 @@
 The expected findings are hand-written in `fixtures/golden/english/expected_findings.json`
 from docs/contracts.md. They are not generated from the code under test.
 
-These tests need `bookkeeping_assistant.review` (Agent A). Until it is integrated they are
-strict xfails, so the lead flips them by deleting `REVIEW_PENDING` at integration time.
 """
 
 import asyncio
@@ -16,19 +14,11 @@ import random
 from pathlib import Path
 from typing import Any, Final
 
-import pytest
-
 from bookkeeping_assistant.config import ReviewConfig
 from bookkeeping_assistant.extraction.base import FakeExtractor
 from bookkeeping_assistant.ingestion import UploadedFile, ingest_documents, parse_transactions_csv
 
 GOLDEN: Final = Path(__file__).parent.parent / "fixtures" / "golden" / "english"
-REVIEW_PENDING: Final = (
-    "pending_phase5: bookkeeping_assistant.review (Agent A) is not on this branch yet;"
-    " the lead removes this mark at integration"
-)
-pending = pytest.mark.xfail(strict=True, reason=REVIEW_PENDING, raises=ModuleNotFoundError)
-
 View = dict[str, Any]
 
 
@@ -99,13 +89,11 @@ def expected_findings() -> list[View]:
     return data
 
 
-@pending
 def test_english_golden_findings_match_hand_written_expectations() -> None:
     report, labels = run_pipeline(*load_inputs(GOLDEN))
     assert_matches_expected(views(report, labels), expected_findings())
 
 
-@pending
 def test_english_golden_is_identical_on_shuffled_input() -> None:
     csv_bytes, uploads, extractions = load_inputs(GOLDEN)
     base_report, base_labels = run_pipeline(csv_bytes, uploads, extractions)

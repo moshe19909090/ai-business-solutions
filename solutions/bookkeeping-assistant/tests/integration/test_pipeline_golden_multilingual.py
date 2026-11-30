@@ -8,8 +8,6 @@ on a USD account, a niqqud duplicate, Arabic and Russian preservation rows, and 
 The expected findings are hand-written in `fixtures/golden/hebrew/expected_findings.json`
 from docs/contracts.md. They are not generated from the code under test.
 
-These tests need `bookkeeping_assistant.review` (Agent A). Until it is integrated they are
-strict xfails, so the lead flips them by deleting `REVIEW_PENDING` at integration time.
 """
 
 import asyncio
@@ -24,19 +22,11 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Final
 
-import pytest
-
 from bookkeeping_assistant.config import ReviewConfig
 from bookkeeping_assistant.extraction.base import FakeExtractor
 from bookkeeping_assistant.ingestion import UploadedFile, ingest_documents, parse_transactions_csv
 
 GOLDEN: Final = Path(__file__).parent.parent / "fixtures" / "golden" / "hebrew"
-REVIEW_PENDING: Final = (
-    "pending_phase5: bookkeeping_assistant.review (Agent A) is not on this branch yet;"
-    " the lead removes this mark at integration"
-)
-pending = pytest.mark.xfail(strict=True, reason=REVIEW_PENDING, raises=ModuleNotFoundError)
-
 View = dict[str, Any]
 
 
@@ -107,13 +97,11 @@ def expected_findings() -> list[View]:
     return data
 
 
-@pending
 def test_hebrew_golden_findings_match_hand_written_expectations() -> None:
     report, labels = run_pipeline(*load_inputs(GOLDEN))
     assert_matches_expected(views(report, labels), expected_findings())
 
 
-@pending
 def test_hebrew_golden_is_identical_on_shuffled_input() -> None:
     csv_bytes, uploads, extractions = load_inputs(GOLDEN)
     base_report, base_labels = run_pipeline(csv_bytes, uploads, extractions)
@@ -161,7 +149,6 @@ def _noisy_extraction(text: str) -> str:
     return json.dumps(data, ensure_ascii=False)
 
 
-@pending
 def test_hebrew_golden_with_nfd_and_bidi_marks_gives_the_same_findings() -> None:
     csv_bytes, uploads, extractions = load_inputs(GOLDEN)
     noisy_csv = _noisy_csv(csv_bytes)
@@ -174,7 +161,6 @@ def test_hebrew_golden_with_nfd_and_bidi_marks_gives_the_same_findings() -> None
     assert_matches_expected(views(report, labels), expected_findings())
 
 
-@pending
 def test_hebrew_golden_report_json_keeps_hebrew_and_bidi_safe_evidence() -> None:
     report, _ = run_pipeline(*load_inputs(GOLDEN))
     payload = report.model_dump_json()
@@ -195,3 +181,11 @@ def test_hebrew_golden_report_json_keeps_hebrew_and_bidi_safe_evidence() -> None
             assert text not in finding.title
             assert text not in finding.explanation
             assert all(text not in v for v in finding.params.values())
+
+
+def test_hebrew_golden_negative_controls_are_never_matched() -> None:
+    """H03/H04 (near-name Hebrew merchants), H06 (mixed-script DEAL), H08 (transliteration)."""
+    report, _ = run_pipeline(*load_inputs(GOLDEN))
+    by_txn = {m.transaction_id: m for m in report.matches}
+    for txn_id in ("H03", "H04", "H06", "H08"):
+        assert by_txn[txn_id].status.value != "matched", txn_id
