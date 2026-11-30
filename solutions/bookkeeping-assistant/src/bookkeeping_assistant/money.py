@@ -1,9 +1,12 @@
 """Strict monetary parsing and the `Money` type.
 
 Rules:
-- Money is always `Decimal` with exactly two decimal places (USD cents). It is never `float`.
-- Parsing is strict and US-formatted. Ambiguous or locale-specific inputs (for example
-  `1.234,56`) are rejected instead of guessed.
+- Money is always `Decimal` with exactly two decimal places. It is never `float`. The currency
+  is carried separately (the account currency, or a document's own currency), never in the
+  amount.
+- Parsing is strict and uses the ``1,234.56`` number format (US and Israeli). Ambiguous or
+  locale-specific inputs (for example `1.234,56`, or non-ASCII digits) are rejected instead of
+  guessed.
 - Decimal arithmetic runs in a fixed local context (`MONEY_CONTEXT`), so results never depend
   on the caller's thread-local Decimal context (precision, rounding, traps).
 """
@@ -61,6 +64,7 @@ _AMOUNT_PATTERN: Final = re.compile(
     (?P<sign_after_symbol>[-+])?\s*+                  # sign after the currency symbol: $-12.00
     (?P<integer>[0-9]{1,3}(?:,[0-9]{3})++|[0-9]*+)    # 1,234,567 or 1234567 (or empty for .50)
     (?:\.(?P<fraction>[0-9]{1,2}))?                   # at most two decimal places
+    (?P<trailing_sign>-)?                             # bank-style trailing minus: 45.90-
     \s*+(?P<close>\))?
     $
     """,
@@ -68,23 +72,31 @@ _AMOUNT_PATTERN: Final = re.compile(
 )
 
 
+_UNICODE_MINUS: Final = "\u2212"
+
+
 class AmountParseError(ValueError):
     """Raised when a string cannot be parsed unambiguously into a monetary amount."""
 
 
 def parse_amount(raw: str) -> Decimal:
-    """Parse a US-formatted amount string into a `Decimal` with two decimal places.
+    """Parse an amount written as ``1,234.56`` into a `Decimal` with two decimal places.
+
+    The result is an amount only; the currency is carried separately. A ``$`` sign is
+    tolerated as formatting but says nothing about which currency is meant.
 
     Accepted examples: ``"12"``, ``"12.5"``, ``"-12.00"``, ``"$1,234.56"``, ``"(12.00)"``,
-    ``"-$12.00"``, ``"$-12.00"``, ``"$.50"``.
+    ``"-$12.00"``, ``"$-12.00"``, ``"$.50"``, ``"\u221212.00"`` (Unicode minus sign) and the
+    bank-style trailing minus ``"45.90-"``. A trailing minus needs decimals, so a stray dash
+    after a whole number (``"12-"``) is still rejected.
 
     Rejected examples: ``""``, ``"1.234,56"``, ``"12.345"``, ``"1,23"``, ``"NaN"``,
-    ``"Infinity"``, ``"(-12.00)"``, ``"12 34"``.
+    ``"Infinity"``, ``"(-12.00)"``, ``"12 34"``, ``"-45.90-"``, non-ASCII digits.
 
     Raises:
         AmountParseError: if the input is empty, malformed, ambiguous, or out of range.
     """
-    text = raw.strip()
+    text = raw.strip().replace(_UNICODE_MINUS, "-")
     if not text:
         raise AmountParseError("amount is empty")
     if len(text) > MAX_AMOUNT_TEXT_LENGTH:
@@ -98,7 +110,10 @@ def parse_amount(raw: str) -> Decimal:
     if has_open != has_close:
         raise AmountParseError(f"unbalanced parentheses: {text!r}")
 
-    signs = [s for s in (match["sign"], match["sign_after_symbol"]) if s is not None]
+    trailing = match["trailing_sign"]
+    if trailing is not None and match["fraction"] is None:
+        raise AmountParseError(f"a trailing minus needs decimal places: {text!r}")
+    signs = [s for s in (match["sign"], match["sign_after_symbol"], trailing) if s is not None]
     if len(signs) > 1:
         raise AmountParseError(f"multiple signs: {text!r}")
     if has_open and signs:
@@ -171,7 +186,9 @@ Money = Annotated[
     AfterValidator(_validate_money),
     WrapValidator(decimal_context_guard),
 ]
-"""A USD amount with exactly two decimal places. Serializes to JSON as a string (e.g. ``"12.30"``).
+"""An amount with exactly two decimal places. Its currency is carried separately.
+
+Serializes to JSON as a string (e.g. ``"12.30"``).
 
 Accepts `Decimal`, `int`, or plain numeric strings (``"12.30"``). It rejects `float`, `bool`,
 NaN, infinities, and more than two decimal places. Formatted strings such as ``"$1,234.56"``

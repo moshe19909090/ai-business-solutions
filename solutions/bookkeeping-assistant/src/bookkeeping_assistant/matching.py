@@ -1,16 +1,17 @@
 """Stage 4: deterministic matching of bank transactions to normalized documents.
 
 Only outflow transactions are matched, and only against documents with a positive total, a
-date, and a currency that is US dollars or unknown. Every decision is plain arithmetic on the
-inputs and the `ReviewConfig`, so the same inputs always give the same outcome, whatever their
-order.
+date, and a currency that is the account currency (`ReviewConfig.account.currency`) or unknown.
+Nothing is converted: a document in another currency is excluded (`CURRENCY_MISMATCH`). Every
+decision is plain arithmetic on the inputs and the `ReviewConfig`, so the same inputs always
+give the same outcome, whatever their order.
 
 Scoring (weights from `ReviewConfig.weights`, recorded in each `ScoreBreakdown`):
 - amount: `amount_exact` if the outflow equals the document total, `amount_close` if it is
   within `amount_close_ratio` of the total, else 0
 - date: `date` x (1 - |days| / window side), where the side is the window before or after the
   posted date that the document date falls on. Documents outside the window are not candidates.
-- vendor: `vendor` x `vendor_similarity`
+- vendor: `vendor` x `vendor_similarity` (see that function for the per-script rule)
 
 A pair is a candidate only if its dates fit the window and the amount is exact or the vendors
 are at least `vendor_min_similarity` alike. Components are rounded to `SCORE_DECIMALS` for
@@ -20,6 +21,14 @@ An exact amount with conflicting merchants (both known, but less than `vendor_mi
 alike, e.g. Walmart vs Target) stays a candidate as review evidence, but is never assigned and
 never makes another match ambiguous. A merchant missing on either side is unknown, not
 conflicting, so the exact amount can still match.
+
+Names in writing systems that share no script (a Hebrew receipt and a Latin bank line such as
+a transliteration) cannot be compared. That is neither a match nor a conflict: the vendor
+similarity is 0 and the candidate records `MatchAssumption.VENDOR_NOT_COMPARABLE`. Safety
+floor: such a candidate takes part in assignment like any other (it can tie with, and so hold
+back, other pairs), but it never becomes a match on its own. If it would be assigned alone, the
+transaction stays UNMATCHED with the candidate listed for review, and the document is held back
+from clearly weaker transactions, as for a near tie. Inside a near tie it is AMBIGUOUS.
 
 Assignment is greedy and conservative. The best remaining pair is assigned one-to-one only when
 nothing else is within `ambiguity_margin` of it: no other document for that transaction and no
@@ -59,7 +68,8 @@ from bookkeeping_assistant.models import (
     ScoreBreakdown,
 )
 from bookkeeping_assistant.money import MONEY_CONTEXT
-from bookkeeping_assistant.normalization import SUPPORTED_CURRENCY, normalize_vendor
+from bookkeeping_assistant.normalization import normalize_vendor
+from bookkeeping_assistant.text import Script, has_letter, scripts
 
 SCORE_DECIMALS: Final = 6
 """Scores are rounded so that equal inputs compare equal and JSON stays readable."""
@@ -69,6 +79,17 @@ MAX_COMPETING_CANDIDATES: Final = 10
 """Cap on `MatchResult.competing_candidates` (highest scores first). It bounds report size when
 many transactions contend for the same documents. Nothing is lost: every competing transaction
 has its own ambiguous result listing the contested document among its candidates."""
+
+HEBREW_PREFIX_LETTERS: Final = frozenset("\u05d4\u05d5\u05d1\u05dc\u05de\u05e9\u05db")
+"""Single-letter Hebrew prefixes (he, vav, bet, lamed, mem, shin, kaf) attached to words: "the",
+"and", "in", "to", "from", "that", "as". One is ignored at the start of a word of at least
+`MIN_PREFIXED_TOKEN_LENGTH` letters, so "to-the-example" matches "example"."""
+MIN_PREFIXED_TOKEN_LENGTH: Final = 4
+MIN_FUZZY_TOKEN_LENGTH: Final = 5
+"""Words this long may differ slightly (spelling variants); shorter words must be equal."""
+FUZZY_TOKEN_RATIO: Final = 0.8
+MIN_TRUNCATED_TOKEN_LENGTH: Final = 3
+"""A bank description's last word may be cut off; it still matches if at least this long."""
 
 
 class DocumentExclusion(StrEnum):
@@ -103,11 +124,28 @@ class MatchingOutcome(DomainModel):
 def vendor_similarity(document_key: str | None, transaction_key: str | None) -> float:
     """How alike two normalized vendor keys are, in [0, 1]. Empty or missing keys score 0.
 
-    The larger of two deterministic measures:
+    **Latin (and digit-only) keys** keep the original measure, the larger of:
     - `difflib.SequenceMatcher` ratio of the keys (tolerates truncation and small spelling
       differences: "SAMPLE COFFE" vs "SAMPLE COFFEE")
     - the share of the document's words found in the transaction key (tolerates bank noise:
       "POS DEBIT SAMPLE COFFEE 03 02" contains every word of "SAMPLE COFFEE")
+
+    **Keys with any other script** are compared word by word, because a character ratio is
+    too lenient for short words with attached prefixes (two different Hebrew shops sharing the
+    word for "supermarket" score 0.6 by characters). The score is the share of the document's
+    words (those with letters) found in the transaction key, and it is capped by the same share
+    computed within each script both keys use. So every script both names are written in must
+    agree, and words in a script the bank text lacks count as not found. A document word is
+    found when a transaction word:
+    - is equal to it, ignoring one Hebrew prefix letter (`HEBREW_PREFIX_LETTERS`) on words of at
+      least `MIN_PREFIXED_TOKEN_LENGTH` letters;
+    - or, for words of at least `MIN_FUZZY_TOKEN_LENGTH` characters on both sides, is at least
+      `FUZZY_TOKEN_RATIO` alike (spelling variants);
+    - or is the transaction's last word, at least `MIN_TRUNCATED_TOKEN_LENGTH` letters long, and
+      a prefix of it (the bank cut the description off).
+
+    Keys whose letters share no script cannot be compared and score 0 (see
+    `vendors_comparable`).
     """
     if not document_key or not transaction_key:
         return 0.0
@@ -116,13 +154,79 @@ def vendor_similarity(document_key: str | None, transaction_key: str | None) -> 
     )
 
 
+def vendors_comparable(document_key: str | None, transaction_key: str | None) -> bool:
+    """False only when both keys have letters and their letters share no script.
+
+    A missing or empty key is unknown, not incomparable. A digit-only key (``76``) can be
+    compared with any key.
+    """
+    if not document_key or not transaction_key:
+        return True
+    document_scripts = _key_scripts(document_key[:MAX_VENDOR_KEY_LENGTH])
+    transaction_scripts = _key_scripts(transaction_key[:MAX_VENDOR_KEY_LENGTH])
+    if not document_scripts or not transaction_scripts:
+        return True
+    return bool(document_scripts & transaction_scripts)
+
+
+@lru_cache(maxsize=65536)
+def _key_scripts(key: str) -> frozenset[Script]:
+    return scripts(key)
+
+
 @lru_cache(maxsize=65536)
 def _similarity(document_key: str, transaction_key: str) -> float:
     """Pure function of its arguments, so caching cannot change results."""
-    ratio = SequenceMatcher(None, document_key, transaction_key, autojunk=False).ratio()
-    document_words = set(document_key.split())
-    shared = document_words & set(transaction_key.split())
-    return round(max(ratio, len(shared) / len(document_words)), SCORE_DECIMALS)
+    if not vendors_comparable(document_key, transaction_key):
+        return 0.0
+    if _key_scripts(document_key) | _key_scripts(transaction_key) <= {Script.LATIN}:
+        ratio = SequenceMatcher(None, document_key, transaction_key, autojunk=False).ratio()
+        document_words = set(document_key.split())
+        shared = document_words & set(transaction_key.split())
+        return round(max(ratio, len(shared) / len(document_words)), SCORE_DECIMALS)
+    return round(_word_similarity(document_key, transaction_key), SCORE_DECIMALS)
+
+
+def _word_similarity(document_key: str, transaction_key: str) -> float:
+    transaction_words = transaction_key.split()
+    document_words = list(dict.fromkeys(document_key.split()))
+    lettered = [word for word in document_words if has_letter(word)] or document_words
+    found = {word: _word_found(word, transaction_words) for word in lettered}
+    share = sum(found.values()) / len(lettered)
+    for script in _key_scripts(document_key) & _key_scripts(transaction_key):
+        group = [word for word in lettered if script in _key_scripts(word)]
+        share = min(share, sum(found[word] for word in group) / len(group))
+    return share
+
+
+def _word_found(document_word: str, transaction_words: list[str]) -> bool:
+    document_forms = _word_forms(document_word)
+    for transaction_word in transaction_words:
+        transaction_forms = _word_forms(transaction_word)
+        if document_forms & transaction_forms:
+            return True
+        if any(_fuzzy_equal(a, b) for a in document_forms for b in transaction_forms):
+            return True
+    last = transaction_words[-1]
+    return (
+        len(last) >= MIN_TRUNCATED_TOKEN_LENGTH
+        and has_letter(last)
+        and len(document_word) > len(last)
+        and document_word.startswith(last)
+    )
+
+
+def _word_forms(word: str) -> frozenset[str]:
+    """The word, plus the word without one Hebrew prefix letter when it is long enough."""
+    if len(word) >= MIN_PREFIXED_TOKEN_LENGTH and word[0] in HEBREW_PREFIX_LETTERS:
+        return frozenset({word, word[1:]})
+    return frozenset({word})
+
+
+def _fuzzy_equal(a: str, b: str) -> bool:
+    if min(len(a), len(b)) < MIN_FUZZY_TOKEN_LENGTH or not (has_letter(a) and has_letter(b)):
+        return False
+    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= FUZZY_TOKEN_RATIO
 
 
 # ----------------------------------------------------------------------------- matching
@@ -148,7 +252,7 @@ def match_transactions(
     eligible: list[NormalizedDocument] = []
     excluded: list[ExcludedDocument] = []
     for document in sorted(documents, key=lambda d: d.document_id):
-        reasons = _exclusions(document)
+        reasons = _exclusions(document, config.account.currency)
         if reasons:
             excluded.append(ExcludedDocument(document_id=document.document_id, reasons=reasons))
         else:
@@ -183,7 +287,9 @@ def _require_unique(ids: Iterable[str], kind: str) -> None:
         seen.add(item)
 
 
-def _exclusions(document: NormalizedDocument) -> tuple[DocumentExclusion, ...]:
+def _exclusions(
+    document: NormalizedDocument, account_currency: str
+) -> tuple[DocumentExclusion, ...]:
     reasons = []
     if document.document_type is DocumentType.UNREADABLE:
         reasons.append(DocumentExclusion.UNREADABLE)
@@ -193,7 +299,7 @@ def _exclusions(document: NormalizedDocument) -> tuple[DocumentExclusion, ...]:
         reasons.append(DocumentExclusion.TOTAL_NOT_POSITIVE)
     if document.document_date is None:
         reasons.append(DocumentExclusion.DATE_UNAVAILABLE)
-    if document.currency is not None and document.currency != SUPPORTED_CURRENCY:
+    if document.currency is not None and document.currency != account_currency:
         reasons.append(DocumentExclusion.CURRENCY_MISMATCH)
     return tuple(reasons)
 
@@ -228,6 +334,7 @@ def _score(
     else:
         amount_component = 0.0
 
+    comparable = vendors_comparable(document.vendor_normalized, transaction_key)
     similarity = vendor_similarity(document.vendor_normalized, transaction_key)
     if not is_exact and similarity < config.vendor_min_similarity:
         return None
@@ -249,7 +356,7 @@ def _score(
             vendor_component=_round(vendor_component),
             total=_round(total),
         ),
-        assumptions=_assumptions(document),
+        assumptions=_assumptions(document, comparable=comparable),
     )
 
 
@@ -259,11 +366,13 @@ def _merchants_conflict(
     transaction_key: str,
     config: ReviewConfig,
 ) -> bool:
-    """Both merchants are known and clearly different. Only exact-amount candidates can be
-    in this state: other candidates already need `vendor_min_similarity`."""
+    """Both merchants are known, comparable and clearly different. Only exact-amount
+    candidates can be in this state: other candidates already need `vendor_min_similarity`.
+    Names in scripts that share nothing are not comparable, which is not a conflict."""
     return (
         bool(document.vendor_normalized)
         and bool(transaction_key)
+        and MatchAssumption.VENDOR_NOT_COMPARABLE not in candidate.assumptions
         and candidate.breakdown.vendor_similarity < config.vendor_min_similarity
     )
 
@@ -275,12 +384,14 @@ def _date_window(document_type: DocumentType, config: ReviewConfig) -> tuple[int
     return config.receipt_days_before, config.receipt_days_after
 
 
-def _assumptions(document: NormalizedDocument) -> tuple[MatchAssumption, ...]:
+def _assumptions(document: NormalizedDocument, *, comparable: bool) -> tuple[MatchAssumption, ...]:
     assumptions = []
     if document.currency is None:
         assumptions.append(MatchAssumption.CURRENCY_UNCONFIRMED)
     if NormalizationIssue.DATE_AMBIGUOUS in document.issues:
         assumptions.append(MatchAssumption.DATE_AMBIGUOUS)
+    if not comparable:
+        assumptions.append(MatchAssumption.VENDOR_NOT_COMPARABLE)
     return tuple(assumptions)
 
 
@@ -298,8 +409,10 @@ class _Assignment:
     Repeatedly takes the best pair whose transaction and document are both still free, then
     collects every free pair connected to it through "near" pairs. A pair is near when its
     score is within the margin of the best free score of both its transaction and its document.
-    A component that is just the one pair is a match. A larger component means a near tie: its
-    transactions are all ambiguous, and its documents are held back from everyone.
+    A component that is just the one pair is a match, unless that pair's vendor names are not
+    comparable (safety floor): then the transaction stays unmatched and the document is held
+    back. A larger component means a near tie: its transactions are all ambiguous, and its
+    documents are held back from everyone.
     """
 
     def __init__(self, candidates: list[MatchCandidate], margin: float) -> None:
@@ -313,8 +426,10 @@ class _Assignment:
         self._free_txns = set(self._by_txn)
         self._free_docs = set(self._by_doc)
         self._matched: dict[str, str] = {}
-        # Ambiguous transaction -> (reasons, competing candidates)
-        self._ambiguous: dict[str, tuple[list[AmbiguityReason], list[MatchCandidate]]] = {}
+        # Ambiguous transaction -> (reasons, competing candidates, its near-tied documents)
+        self._ambiguous: dict[
+            str, tuple[list[AmbiguityReason], list[MatchCandidate], tuple[str, ...]]
+        ] = {}
         for candidate in ranked:
             if self._is_free(candidate):
                 self._resolve_from(candidate)
@@ -330,8 +445,8 @@ class _Assignment:
             )
         if transaction_id in self._ambiguous:
             return self._ambiguous_result(transaction_id, candidates)
-        # No candidates, every candidate document went to clearly better pairs, or the only
-        # candidates have conflicting merchants.
+        # No candidates, every candidate document went to clearly better pairs, the only
+        # candidates have conflicting merchants, or the best pair hit the safety floor.
         return MatchResult(
             transaction_id=transaction_id, status=MatchStatus.UNMATCHED, candidates=candidates
         )
@@ -348,7 +463,9 @@ class _Assignment:
         self._free_txns -= txns
         self._free_docs -= {edge.document_id for edge in edges}
         if len(edges) == 1:
-            self._matched[top.transaction_id] = top.document_id
+            if MatchAssumption.VENDOR_NOT_COMPARABLE not in top.assumptions:
+                self._matched[top.transaction_id] = top.document_id
+            # else: safety floor. Never assigned on amount and date alone; both stay unused.
         else:
             self._record_ambiguity(edges)
 
@@ -417,16 +534,17 @@ class _Assignment:
                 reasons.append(AmbiguityReason.MULTIPLE_DOCUMENTS)
             if any(len(edges_by_doc[doc]) >= 2 for doc in docs):
                 reasons.append(AmbiguityReason.SHARED_DOCUMENT)
-            self._ambiguous[transaction_id] = (reasons, competitors)
+            self._ambiguous[transaction_id] = (reasons, competitors, tuple(sorted(set(docs))))
 
     def _ambiguous_result(
         self, transaction_id: str, candidates: tuple[MatchCandidate, ...]
     ) -> MatchResult:
-        reasons, competitors = self._ambiguous[transaction_id]
+        reasons, competitors, tied = self._ambiguous[transaction_id]
         return MatchResult(
             transaction_id=transaction_id,
             status=MatchStatus.AMBIGUOUS,
             candidates=candidates,
             ambiguity_reasons=tuple(reasons),
             competing_candidates=tuple(competitors),
+            tied_document_ids=tied,
         )

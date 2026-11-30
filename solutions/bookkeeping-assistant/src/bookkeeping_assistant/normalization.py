@@ -9,6 +9,10 @@ includes bidirectional overrides), and every value goes through strict, bounded 
 that looks like instructions ("ignore previous instructions...") is just data that fails to
 parse.
 
+Normalization records facts only. It reads a document's currency but never compares it with
+the account currency; matching and validation do that (`ReviewConfig.account`). Text in any
+script is kept: Hebrew text says nothing about the currency or the date order.
+
 `normalize_vendor` is also used for bank descriptions during matching (Phase 4), so both sides
 are normalized the same way.
 """
@@ -26,15 +30,22 @@ from bookkeeping_assistant.extraction.schema import (
     ExtractionResult,
     ExtractionStatus,
 )
-from bookkeeping_assistant.ingestion import parse_csv_date
+from bookkeeping_assistant.ingestion import parse_csv_date, read_numeric_date
 from bookkeeping_assistant.models import DocumentType, NormalizationIssue, NormalizedDocument
 from bookkeeping_assistant.money import AmountParseError, parse_amount
 from bookkeeping_assistant.profiles import DateOrder
+from bookkeeping_assistant.text import (
+    APOSTROPHE_LIKE,
+    BIDI_CONTROLS,
+    normalize_for_display,
+    normalize_for_matching,
+)
 
-SUPPORTED_CURRENCY: Final = "USD"
 MAX_DATE_TEXT_LENGTH: Final = 40
 MAX_DOCUMENT_NUMBER_LENGTH: Final = 64
 
+# Keys are case-folded, with whitespace collapsed and spaces around "/" removed. Hebrew:
+# receipt; invoice; tax invoice; tax invoice-receipt (with a space or a slash).
 _DOCUMENT_TYPES: Final = {
     "receipt": DocumentType.RECEIPT,
     "sales receipt": DocumentType.RECEIPT,
@@ -42,27 +53,46 @@ _DOCUMENT_TYPES: Final = {
     "bill": DocumentType.INVOICE,
     "other": DocumentType.OTHER,
     "unreadable": DocumentType.UNREADABLE,
+    "\u05e7\u05d1\u05dc\u05d4": DocumentType.RECEIPT,
+    "\u05d7\u05e9\u05d1\u05d5\u05e0\u05d9\u05ea": DocumentType.INVOICE,
+    "\u05d7\u05e9\u05d1\u05d5\u05e0\u05d9\u05ea \u05de\u05e1": DocumentType.INVOICE,
+    "\u05d7\u05e9\u05d1\u05d5\u05e0\u05d9\u05ea \u05de\u05e1 \u05e7\u05d1\u05dc\u05d4": (
+        DocumentType.INVOICE
+    ),
+    "\u05d7\u05e9\u05d1\u05d5\u05e0\u05d9\u05ea \u05de\u05e1/\u05e7\u05d1\u05dc\u05d4": (
+        DocumentType.INVOICE
+    ),
 }
+_SPACED_SLASH: Final = re.compile(r"\s*/\s*")
+
+SHEKEL_SIGN: Final = "\u20aa"
 
 # Unambiguous labels only. "$" (and "dollar") is shared by USD, CAD, AUD, MXN, ... so it is
-# reported as ambiguous instead of being assumed to mean US dollars.
+# reported as ambiguous instead of being assumed to mean US dollars. Keys are in the form
+# `_currency_key` produces: NFKC, quote marks dropped, case-folded, whitespace collapsed. So
+# the Hebrew abbreviation for shekel matches with an ASCII quote, a gershayim or none.
 _CURRENCY_ALIASES: Final = {
-    "USD": "USD",
-    "US$": "USD",
-    "US DOLLAR": "USD",
-    "US DOLLARS": "USD",
-    "€": "EUR",
-    "EURO": "EUR",
-    "EUROS": "EUR",
-    "£": "GBP",
-    "C$": "CAD",
-    "CA$": "CAD",
-    "A$": "AUD",
-    "AU$": "AUD",
-    "MX$": "MXN",
+    "usd": "USD",
+    "us$": "USD",
+    "us dollar": "USD",
+    "us dollars": "USD",
+    "\u20ac": "EUR",  # euro sign
+    "euro": "EUR",
+    "euros": "EUR",
+    "\u00a3": "GBP",  # pound sign
+    "c$": "CAD",
+    "ca$": "CAD",
+    "a$": "AUD",
+    "au$": "AUD",
+    "mx$": "MXN",
+    SHEKEL_SIGN: "ILS",
+    "nis": "ILS",  # common abbreviation, not an ISO code: never returned as one
+    "\u05e9\u05d7": "ILS",  # Hebrew abbreviation of "new shekel", quotes dropped
+    "\u05e9\u05e7\u05dc": "ILS",  # shekel
+    "\u05e9\u05e7\u05dc\u05d9\u05dd": "ILS",  # shekels
 }
-_AMBIGUOUS_CURRENCIES: Final = frozenset({"$", "DOLLAR", "DOLLARS"})
-_ISO_CURRENCY_SHAPE: Final = re.compile(r"[A-Z]{3}", re.ASCII)
+_AMBIGUOUS_CURRENCIES: Final = frozenset({"$", "dollar", "dollars"})
+_ISO_CURRENCY_SHAPE: Final = re.compile(r"[a-z]{3}", re.ASCII)
 
 # "SQ *JOES COFFEE", "TST* BISTRO", "PAYPAL *STORE". The "*" is required, so "SPORTS" is safe.
 _PROCESSOR_PREFIX: Final = re.compile(r"^(?:SQU?|TST|PAYPAL|PP|SP|PY|IN|IC)\s*\*\s*", re.ASCII)
@@ -76,12 +106,30 @@ _PHONE_NUMBER: Final = re.compile(
     r"(?![0-9A-Z])",
     re.ASCII,
 )
-_LEGAL_SUFFIXES: Final = frozenset({"LLC", "INC", "CORP", "CORPORATION", "CO", "COMPANY", "LTD"})
-_NON_ALPHANUMERIC: Final = re.compile(r"[^A-Z0-9]+", re.ASCII)
+# Trailing legal forms, compared after `normalize_for_matching` (quotes dropped, so the Hebrew
+# abbreviations match however their quote mark is written): English forms, then Hebrew "Ltd."
+# (be'am), registered association (ayin-resh) and public-benefit company (chalatz).
+_LEGAL_SUFFIXES: Final = frozenset(
+    {
+        "LLC",
+        "INC",
+        "CORP",
+        "CORPORATION",
+        "CO",
+        "COMPANY",
+        "LTD",
+        "\u05d1\u05e2\u05de",
+        "\u05e2\u05e8",
+        "\u05d7\u05dc\u05e6",
+    }
+)
 
-# An explicit US-dollar marker on an amount ("USD 12.40", "US$12.40", "12.40 USD"). Stripped
-# before parsing; other currencies' labels are not, so those amounts stay invalid.
-_AMOUNT_USD_MARKER: Final = re.compile(r"^(?:USD|US\$)\s*|\s*USD$", re.ASCII | re.IGNORECASE)
+# An explicit marker of a supported account currency on an amount ("USD 12.40", "US$12.40",
+# "12.40 USD", "\u20aa45.90", "45.90 NIS"). Stripped before parsing. Other currencies' labels
+# are not, so those amounts stay invalid; their label is still recorded as currency evidence.
+_AMOUNT_MARKER: Final = re.compile(
+    r"^(?:USD|US\$|ILS|NIS|\u20aa)\s*|\s*(?:USD|ILS|NIS|\u20aa)$", re.ASCII | re.IGNORECASE
+)
 
 # Currency labels recognized on amounts, whether or not the amount parses. Conservative: only
 # these unambiguous codes and symbols, and only at the very start or end of the amount text,
@@ -103,8 +151,13 @@ _AMOUNT_LABELS: Final = {
     "€": "EUR",
     "GBP": "GBP",
     "£": "GBP",
+    "ILS": "ILS",
+    "NIS": "ILS",
+    SHEKEL_SIGN: "ILS",
 }
-_LABEL_ALTERNATIVES: Final = r"USD|US\$|CAD|CA\$|C\$|AUD|AU\$|A\$|MXN|MX\$|EUR|GBP|€|£"
+_LABEL_ALTERNATIVES: Final = (
+    r"USD|US\$|CAD|CA\$|C\$|AUD|AU\$|A\$|MXN|MX\$|EUR|GBP|ILS|NIS|€|£|\u20aa"
+)
 # Every quantifier is possessive or bounded, so malformed input is scanned in linear time.
 _AMOUNT_LABEL: Final = re.compile(
     rf"^[-(]?\s*+({_LABEL_ALTERNATIVES})(?![A-Z])"
@@ -121,7 +174,8 @@ _TIME_SUFFIX: Final = re.compile(
     re.ASCII | re.IGNORECASE,
 )
 _ISO_DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", re.ASCII)
-_SHORT_US_DATE: Final = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{2})", re.ASCII)
+_NUMERIC_DATE: Final = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4}|[0-9]{2})", re.ASCII)
+_DOTTED_DATE: Final = re.compile(r"([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4}|[0-9]{2})", re.ASCII)
 _MONTH_FIRST_DATE: Final = re.compile(r"([A-Za-z]{3,9})\.? ([0-9]{1,2}),? ([0-9]{4})", re.ASCII)
 _DAY_FIRST_DATE: Final = re.compile(r"([0-9]{1,2})[ -]([A-Za-z]{3,9})\.?[ ,-]+([0-9]{4})", re.ASCII)
 _MONTHS: Final = {
@@ -151,43 +205,43 @@ _MONTHS: Final = {
 
 
 def clean_text(value: str | None) -> str | None:
-    """Remove control and formatting characters, collapse whitespace. Returns None if empty.
+    """Display form of a text value; None if nothing visible remains.
 
-    Control characters (Cc: tabs, newlines, NUL) become spaces. Other invisible characters
-    (Cf, Co, Cs, Cn: zero-width and bidirectional overrides, private use) are removed.
+    A thin wrapper over `text.normalize_for_display`: NFC; control characters (Cc: tabs,
+    newlines, NUL) become spaces; format characters (Cf: zero-width space, bidirectional
+    overrides) are removed except ZWJ/ZWNJ; private-use, surrogate and unassigned code points
+    are removed; whitespace is collapsed. The original script is kept.
     """
-    if value is None:
-        return None
-    kept = []
-    for char in value:
-        category = unicodedata.category(char)
-        if category == "Cc":
-            kept.append(" ")
-        elif not category.startswith("C"):
-            kept.append(char)
-    collapsed = " ".join("".join(kept).split())
-    return collapsed or None
+    return normalize_for_display(value)
 
 
 def normalize_vendor(text: str) -> str:
-    """Canonical vendor key for matching. Returns "" if nothing meaningful remains.
+    """Canonical vendor key for matching, in any script. Returns "" if nothing meaningful remains.
 
-    Folds to uppercase ASCII and strips a leading payment-processor prefix (``SQ *``, ``TST*``,
-    ``PAYPAL *``, ...). Removes numbers only when they are clearly metadata: a complete ``#``
-    store number at the end of the name, and US phone numbers written with separators. Other
-    numbers are part of the name and are kept (``STUDIO 54``, ``THE #1 NAILS``, ``STUDIO #54B``,
-    ``76``). Drops apostrophes, turns other punctuation into spaces, and finally drops trailing
-    legal suffixes (LLC, INC, CO, ...).
+    Every writing system is kept (Hebrew, Arabic, Cyrillic, CJK, ...); nothing is transliterated.
+    Strips a leading payment-processor prefix (``SQ *``, ``TST*``, ``PAYPAL *``, ...). Removes
+    numbers only when they are clearly metadata: a complete ``#`` store number at the end of the
+    name, and US phone numbers written with separators. Other numbers are part of the name and
+    are kept (``STUDIO 54``, ``THE #1 NAILS``, ``STUDIO #54B``, ``76``). Then builds the
+    `text.normalize_for_matching` form (accents and vowel points removed, quote marks dropped,
+    other punctuation turned into spaces, case folded, Hebrew final letters folded) and drops
+    trailing legal forms (LLC, INC, CO, ... and the Hebrew company abbreviations, however their
+    quote mark is written).
+
+    A key with no letters is kept only if it has digits (``76`` is a business name); a key with
+    neither is "".
 
     Examples: ``"SQ *JOE'S COFFEE #0412"`` → ``"JOES COFFEE"``;
-    ``"Office Supply Depot, Inc."`` → ``"OFFICE SUPPLY DEPOT"``.
+    ``"Office Supply Depot, Inc."`` → ``"OFFICE SUPPLY DEPOT"``; ``"Caf\u00e9"`` → ``"CAFE"``;
+    ``"Stra\u00dfe"`` → ``"STRASSE"``.
     """
-    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
-    folded = folded.upper().strip()
+    display = normalize_for_display(text)
+    if display is None:
+        return ""
+    folded = unicodedata.normalize("NFKC", display).upper()
     folded = _PROCESSOR_PREFIX.sub("", folded, count=1)
     folded = _STORE_NUMBER.sub(" ", _PHONE_NUMBER.sub(" ", folded))
-    folded = _NON_ALPHANUMERIC.sub(" ", folded.replace("'", "").replace("`", ""))
-    tokens = folded.split()
+    tokens = normalize_for_matching(folded).split()
     while len(tokens) > 1 and tokens[-1] in _LEGAL_SUFFIXES:
         tokens.pop()
     return " ".join(tokens)
@@ -200,15 +254,23 @@ def normalize_vendor(text: str) -> str:
 class ParsedDate:
     value: date
     ambiguous: bool
-    """True when an assumption was needed, e.g. a two-digit year (assumed 20xx)."""
+    """True when an assumption was needed: the declared day/month order for a numeric date
+    that also reads as a different real date the other way (``05/03/2026``), or a two-digit
+    year (assumed 20YY)."""
 
 
-def parse_document_date(text: str) -> ParsedDate:
+def parse_document_date(text: str, date_order: DateOrder = DateOrder.MDY) -> ParsedDate:
     """Parse a date as printed on a receipt or invoice. Raises `ValueError` if not possible.
 
     Accepted:
-    - ``YYYY-MM-DD`` and ``M/D/YYYY`` (US month-first), as in the transactions CSV
-    - ``M/D/YY``: the year is assumed to be 20YY and the result is marked ambiguous
+    - ``YYYY-MM-DD`` (never ambiguous)
+    - numeric dates in the declared `date_order`: ``M/D/YYYY`` for month-first; ``D/M/YYYY``
+      or ``D.M.YYYY`` for day-first. A date that is impossible in the declared order
+      (``13/03/2026`` month-first) is rejected, never flipped. One that reads as a different
+      real date the other way (``05/03/2026``) is read in the declared order and marked
+      ambiguous; equal day and month (``03/03/2026``) are not ambiguous.
+    - the same with a two-digit year (``M/D/YY``): the year is assumed to be 20YY and the
+      result is always marked ambiguous
     - ``Mar 4, 2026``, ``March 4 2026``, ``4 Mar 2026``, ``04-Mar-2026``
 
     An optional trailing time is validated, then ignored: ``08:14``, ``8:14:55``, ``8:14 PM``
@@ -217,20 +279,23 @@ def parse_document_date(text: str) -> ParsedDate:
     rejects the whole date instead of being discarded.
 
     Month names are matched in English without using the system locale, so results do not
-    depend on the machine's settings. Day-first numeric dates (``13/04/2026``) are rejected.
+    depend on the machine's settings. The language of the document never changes the order.
     """
     collapsed = " ".join(text.split())
     if not collapsed or len(collapsed) > MAX_DATE_TEXT_LENGTH:
         raise ValueError("invalid date: empty or too long")
     cleaned = _strip_time(collapsed)
 
-    try:
+    if _ISO_DATE.fullmatch(cleaned):
         return ParsedDate(parse_csv_date(cleaned), ambiguous=False)
-    except ValueError:
-        pass  # not a CSV-style date; try the receipt formats below
-    if match := _SHORT_US_DATE.fullmatch(cleaned):
-        month, day, year = (int(part) for part in match.groups())
-        return ParsedDate(_calendar_date(2000 + year, month, day), ambiguous=True)
+    match = _NUMERIC_DATE.fullmatch(cleaned)
+    if match is None and date_order is DateOrder.DMY:
+        match = _DOTTED_DATE.fullmatch(cleaned)
+    if match is not None:
+        first, second, year_text = match.groups()
+        year = int(year_text) + (2000 if len(year_text) == 2 else 0)
+        value, ambiguous = read_numeric_date(int(first), int(second), year, date_order)
+        return ParsedDate(value, ambiguous=ambiguous or len(year_text) == 2)
     if match := _MONTH_FIRST_DATE.fullmatch(cleaned):
         month_text, day_text, year_text = match.groups()
         value = _calendar_date(int(year_text), _month(month_text), int(day_text))
@@ -286,19 +351,27 @@ class AmbiguousCurrencyError(ValueError):
 def normalize_currency(text: str) -> str:
     """Map a printed currency to an ISO-4217-style code. Raises `ValueError` if unrecognized.
 
-    Unambiguous aliases and symbols are mapped (``US$`` → USD, ``C$`` → CAD, ``€`` → EUR, ...).
-    A bare ``$`` or "dollars" raises `AmbiguousCurrencyError` (a `ValueError`): it is never
-    assumed to mean USD. Any other three-letter code is returned uppercased. It is shape-checked
-    only, not against the full ISO list.
+    Unambiguous aliases and symbols are mapped (``US$`` → USD, ``C$`` → CAD, ``€`` → EUR,
+    the shekel sign, ``NIS`` and the Hebrew names and abbreviation of the shekel → ILS, ...).
+    Matching ignores case, compatibility forms, bidi marks and quote marks. A bare ``$`` or
+    "dollars" raises `AmbiguousCurrencyError` (a `ValueError`): it is never assumed to mean
+    USD. Any other three-letter code is returned uppercased. It is shape-checked only, not
+    against the full ISO list. ``NIS`` is an alias and is never returned as a code.
     """
-    key = " ".join(text.upper().split())
+    key = _currency_key(text)
     if key in _AMBIGUOUS_CURRENCIES:
         raise AmbiguousCurrencyError("ambiguous currency: symbol shared by several currencies")
     if key in _CURRENCY_ALIASES:
         return _CURRENCY_ALIASES[key]
     if _ISO_CURRENCY_SHAPE.fullmatch(key):
-        return key
+        return key.upper()
     raise ValueError("invalid currency: unrecognized")
+
+
+def _currency_key(text: str) -> str:
+    folded = unicodedata.normalize("NFKC", text)
+    kept = "".join(c for c in folded if c not in APOSTROPHE_LIKE and c not in BIDI_CONTROLS)
+    return " ".join(kept.casefold().split())
 
 
 # ----------------------------------------------------------------------------- documents
@@ -309,24 +382,24 @@ def normalize_extraction(
 ) -> NormalizedDocument:
     """Normalize one extraction result. Never raises for bad extracted content.
 
-    `date_order` is the declared order for numeric dates (``RegionalFormat.date_order``).
+    `date_order` is the declared order for numeric dates (``RegionalFormat.date_order``). It is
+    never inferred from the document's language.
     """
-    if date_order is not DateOrder.MDY:  # contract stub: day-first support lands in the i18n batch
-        raise NotImplementedError("date_order other than mdy is not supported yet")
     if result.status is not ExtractionStatus.OK or result.extraction is None:
         return NormalizedDocument(
             document_id=result.document_id,
             document_type=DocumentType.UNREADABLE,
             issues=(NormalizationIssue.EXTRACTION_FAILED,),
         )
-    return _Normalizer(result.extraction).build(result.document_id)
+    return _Normalizer(result.extraction, date_order).build(result.document_id)
 
 
 class _Normalizer:
     """Collects issues while normalizing each field of one extraction (single use)."""
 
-    def __init__(self, extraction: DocumentExtraction) -> None:
+    def __init__(self, extraction: DocumentExtraction, date_order: DateOrder) -> None:
         self._extraction = extraction
+        self._date_order = date_order
         self._issues: list[NormalizationIssue] = []
         self._amount_currencies: set[str] = set()  # labels seen on amounts, parsed or not
 
@@ -367,7 +440,7 @@ class _Normalizer:
         if text is None:
             self._issue(NormalizationIssue.DOCUMENT_TYPE_MISSING)
             return DocumentType.OTHER
-        document_type = _DOCUMENT_TYPES.get(text.lower())
+        document_type = _DOCUMENT_TYPES.get(_SPACED_SLASH.sub("/", text.casefold()))
         if document_type is None:
             self._issue(NormalizationIssue.DOCUMENT_TYPE_UNRECOGNIZED)
             return DocumentType.OTHER
@@ -392,7 +465,7 @@ class _Normalizer:
             self._issue(NormalizationIssue.DATE_MISSING)
             return None
         try:
-            parsed = parse_document_date(text)
+            parsed = parse_document_date(text, self._date_order)
         except ValueError:
             self._issue(NormalizationIssue.DATE_INVALID)
             return None
@@ -418,7 +491,7 @@ class _Normalizer:
             for match in _AMOUNT_LABEL.finditer(text)
         )
         try:
-            return parse_amount(_AMOUNT_USD_MARKER.sub("", text))
+            return parse_amount(_AMOUNT_MARKER.sub("", text))
         except AmountParseError:
             self._issue(invalid)
             return None
@@ -450,13 +523,14 @@ class _Normalizer:
         return self._single_label(labels | {currency})
 
     def _single_label(self, currencies: set[str]) -> str | None:
-        """The one currency all evidence agrees on; otherwise unset and flagged ambiguous."""
+        """The one currency all evidence agrees on; otherwise unset and flagged ambiguous.
+
+        Whether it is the account's currency is not decided here (see `matching`).
+        """
         if len(currencies) != 1:
             self._issue(NormalizationIssue.CURRENCY_AMBIGUOUS)
             return None
         (currency,) = currencies
-        if currency != SUPPORTED_CURRENCY:
-            self._issue(NormalizationIssue.CURRENCY_UNSUPPORTED)
         return currency
 
     def _document_number(self, field: ExtractedField | None) -> str | None:

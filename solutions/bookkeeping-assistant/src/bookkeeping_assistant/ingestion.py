@@ -2,14 +2,23 @@
 
 Pure functions over in-memory bytes: no file system, network, or logging.
 
-Canonical CSV (UTF-8, optional BOM, header row required):
+Canonical CSV (header row required):
 
     date,description,amount[,transaction_id]
 
-- Header names are case-insensitive and trimmed. Extra columns are allowed. They are kept in
-  `BankTransaction.raw` but otherwise ignored.
-- ``date``: ``YYYY-MM-DD`` or ``M/D/YYYY`` (US month-first).
-- ``amount``: US format, negative means outflow (see `money.parse_amount`).
+- Encoding: declared, never guessed (`profiles.CsvEncoding`). UTF-8 (optional BOM) by
+  default; UTF-16 with a byte-order mark; windows-1255 (legacy Hebrew) only when declared. A
+  UTF-16 byte-order mark is unambiguous, so it is honoured even when UTF-8 was declared.
+- Header names are English, case-insensitive and trimmed. Extra columns are allowed. They are
+  kept in `BankTransaction.raw` but otherwise ignored.
+- ``date``: ``YYYY-MM-DD``, or a numeric date in the declared order (`profiles.DateOrder`):
+  ``M/D/YYYY`` for month-first, ``D/M/YYYY`` or ``D.M.YYYY`` for day-first.
+- ``amount``: ``1,234.56`` format in the account currency, negative means outflow (see
+  `money.parse_amount`). No currency symbol other than a formatting ``$`` is accepted.
+- ``description``: kept in its original script. The parsed value is display-normalized (NFC,
+  bidi controls removed); `BankTransaction.raw` keeps every cell verbatim.
+- Bidi control characters (RLM, LRM, overrides) are removed from date and amount cells before
+  parsing, as spreadsheet exports in right-to-left locales often add them.
 - ``transaction_id`` (optional): used when present and non-blank. Otherwise an ID is derived
   from the row's line number, so the same file always yields the same IDs.
 
@@ -41,6 +50,7 @@ from bookkeeping_assistant.models import (
 )
 from bookkeeping_assistant.money import AmountParseError, parse_amount
 from bookkeeping_assistant.profiles import CsvEncoding, DateOrder
+from bookkeeping_assistant.text import normalize_for_display, strip_bidi_controls
 
 MEBIBYTE: Final = 1024 * 1024
 
@@ -54,7 +64,14 @@ _TRANSACTION_ID_PATTERN: Final = re.compile(
     rf"[A-Za-z0-9][A-Za-z0-9._:\-]{{0,{MAX_TRANSACTION_ID_LENGTH - 1}}}", re.ASCII
 )
 _ISO_DATE: Final = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})", re.ASCII)
-_US_DATE: Final = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})", re.ASCII)
+_SLASH_DATE: Final = re.compile(r"([0-9]{1,2})/([0-9]{1,2})/([0-9]{4})", re.ASCII)
+_DOTTED_DATE: Final = re.compile(r"([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})", re.ASCII)
+_UTF16_BOMS: Final = (b"\xff\xfe", b"\xfe\xff")
+_UTF8_BOM: Final = b"\xef\xbb\xbf"
+_DATE_ORDER_FORMATS: Final = {
+    DateOrder.MDY: ("MM/DD/YYYY", "month-first"),
+    DateOrder.DMY: ("DD/MM/YYYY", "day-first"),
+}
 _UNSAFE_FILENAME_CHARS: Final = re.compile(r"[^A-Za-z0-9._() \-]+", re.ASCII)
 
 # File signatures ("magic bytes"). The signature decides the type, never the extension.
@@ -197,19 +214,60 @@ class IngestedDocuments:
 # ----------------------------------------------------------------------------- CSV
 
 
-def parse_csv_date(value: str) -> date:
-    """Parse ``YYYY-MM-DD`` or ``M/D/YYYY`` (US month-first). Raises `ValueError` otherwise."""
+def parse_csv_date(value: str, date_order: DateOrder = DateOrder.MDY) -> date:
+    """Parse ``YYYY-MM-DD`` or a numeric date in the declared order. Raises `ValueError`.
+
+    Month-first (the default): ``M/D/YYYY``. Day-first: ``D/M/YYYY`` or ``D.M.YYYY``. The
+    declared order is applied to every row: a date that reads validly both ways is read in the
+    declared order, and one that is impossible in it (a 13th month) is rejected, never flipped.
+    """
     text = value.strip()
     if match := _ISO_DATE.fullmatch(text):
         year, month, day = (int(part) for part in match.groups())
-    elif match := _US_DATE.fullmatch(text):
-        month, day, year = (int(part) for part in match.groups())
-    else:
+        try:
+            return date(year, month, day)
+        except ValueError as exc:
+            raise ValueError("invalid date: not a real calendar date") from exc
+    match = _SLASH_DATE.fullmatch(text)
+    if match is None and date_order is DateOrder.DMY:
+        match = _DOTTED_DATE.fullmatch(text)
+    if match is None:
+        if date_order is DateOrder.DMY:
+            raise ValueError("invalid date: expected YYYY-MM-DD, DD/MM/YYYY or DD.MM.YYYY")
         raise ValueError("invalid date: expected YYYY-MM-DD or MM/DD/YYYY")
+    first, second, year = (int(part) for part in match.groups())
+    value_read, _ = read_numeric_date(first, second, year, date_order)
+    return value_read
+
+
+def read_numeric_date(
+    first: int, second: int, year: int, date_order: DateOrder
+) -> tuple[date, bool]:
+    """Read a numeric date whose first two parts are day and month in the declared order.
+
+    Returns the date and whether it is ambiguous: True when the other order also gives a real,
+    different date (``05/03/2026``). Equal parts (``03/03/2026``) are not ambiguous.
+
+    Raises:
+        ValueError: the date is not a real calendar date in the declared order. The message
+            names the declared order and never echoes the value.
+    """
+    month, day = (first, second) if date_order is DateOrder.MDY else (second, first)
     try:
-        return date(year, month, day)
+        value = date(year, month, day)
     except ValueError as exc:
-        raise ValueError("invalid date: not a real calendar date") from exc
+        pattern, order = _DATE_ORDER_FORMATS[date_order]
+        raise ValueError(
+            f"invalid date: not a real calendar date when read as {pattern}"
+            f" (declared {order} order)"
+        ) from exc
+    if first == second:
+        return value, False
+    try:
+        date(year, day, month)
+    except ValueError:
+        return value, False
+    return value, True
 
 
 def parse_transactions_csv(
@@ -222,6 +280,8 @@ def parse_transactions_csv(
     """Parse and validate the canonical transactions CSV.
 
     `date_order` and `encoding` come from `RegionalFormat`; they are declared, never guessed.
+    The one exception is a UTF-16 byte-order mark when UTF-8 was declared: the mark is
+    unambiguous, so the file is read as UTF-16. Single-byte code pages are never guessed.
 
     Raises:
         LimitExceededError: the file is over `max_csv_bytes` or has more than `max_csv_rows`
@@ -231,18 +291,15 @@ def parse_transactions_csv(
             then a truncation note), not just the first. Issues collected before an
             unrecoverable syntax error are kept, and the syntax error is appended.
     """
-    # Contract stub: day-first dates and other encodings land in the i18n batch.
-    if date_order is not DateOrder.MDY or encoding is not CsvEncoding.UTF8:
-        raise NotImplementedError("only date_order=mdy and encoding=utf-8 are supported yet")
     if len(data) > limits.max_csv_bytes:
         raise LimitExceededError("csv_bytes", limits.max_csv_bytes)
-    records = _records(_decode_csv(data))
+    records = _records(_decode_csv(data, encoding))
 
     header_line, header = next(records, (0, []))
     if not header:
         raise CsvValidationError([CsvIssue(message="the file is empty")])
     columns = _validate_header(header, header_line, limits)
-    transactions, issues = _parse_rows(records, header, columns, limits)
+    transactions, issues = _parse_rows(records, header, columns, limits, date_order)
 
     if not issues and not transactions:
         issues.append(CsvIssue(message="the file contains no transactions"))
@@ -253,15 +310,69 @@ def parse_transactions_csv(
     )
 
 
-def _decode_csv(data: bytes) -> str:
+def _decode_csv(data: bytes, encoding: CsvEncoding) -> str:
     if not data.strip():
         raise CsvValidationError([CsvIssue(message="the file is empty")])
+    has_utf16_bom = data.startswith(_UTF16_BOMS)
+    if encoding is CsvEncoding.UTF16 or (encoding is CsvEncoding.UTF8 and has_utf16_bom):
+        text = _decode_utf16(data, has_bom=has_utf16_bom)
+    elif encoding is CsvEncoding.WINDOWS_1255:
+        text = _decode_windows_1255(data, has_utf16_bom=has_utf16_bom)
+    else:
+        text = _decode_utf8(data)
+    if "\x00" in text:
+        raise _file_error("the file contains NUL characters")
+    return text
+
+
+def _file_error(message: str) -> CsvValidationError:
+    return CsvValidationError([CsvIssue(message=message)])
+
+
+def _decode_utf8(data: bytes) -> str:
     if b"\x00" in data:
-        raise CsvValidationError([CsvIssue(message="the file contains NUL bytes (binary file?)")])
+        raise _file_error(
+            "the file contains NUL bytes: it may be UTF-16 without a byte-order mark, which"
+            " cannot be read reliably. Save it as UTF-8, or as UTF-16 with a byte-order mark"
+        )
     try:
         return data.decode("utf-8-sig")  # utf-8-sig strips a leading BOM if present
     except UnicodeDecodeError as exc:
-        raise CsvValidationError([CsvIssue(message="the file must be UTF-8 encoded")]) from exc
+        raise _file_error(
+            "the file must be UTF-8 encoded. If it is a legacy Hebrew export, declare the"
+            " windows-1255 encoding"
+        ) from exc
+
+
+def _decode_utf16(data: bytes, *, has_bom: bool) -> str:
+    if not has_bom:
+        raise _file_error(
+            "a UTF-16 file must start with a byte-order mark; save it again as UTF-16 with a"
+            " byte-order mark, or as UTF-8"
+        )
+    try:
+        return data.decode("utf-16")  # the BOM selects the byte order and is removed
+    except UnicodeDecodeError as exc:
+        raise _file_error("the file is not valid UTF-16") from exc
+
+
+def _decode_windows_1255(data: bytes, *, has_utf16_bom: bool) -> str:
+    # A byte-order mark contradicts the declared single-byte code page: report it rather than
+    # silently overriding a deliberate declaration.
+    if has_utf16_bom or data.startswith(_UTF8_BOM):
+        raise _file_error(
+            "the file starts with a Unicode byte-order mark but windows-1255 was declared;"
+            " declare utf-8 or utf-16 instead"
+        )
+    if b"\x00" in data:
+        raise _file_error("the file contains NUL bytes, which windows-1255 text never has")
+    try:
+        return data.decode("cp1255")
+    except UnicodeDecodeError as exc:
+        raise _file_error(
+            "the file contains bytes that are not valid windows-1255 text; check the declared"
+            " encoding"
+        ) from exc
 
 
 def _records(text: str) -> Iterator[tuple[int, list[str]]]:
@@ -319,6 +430,7 @@ def _parse_rows(
     header: list[str],
     columns: dict[str, int],
     limits: IngestionLimits,
+    date_order: DateOrder,
 ) -> tuple[list[BankTransaction], list[CsvIssue]]:
     transactions: list[BankTransaction] = []
     issues: list[CsvIssue] = []
@@ -333,7 +445,7 @@ def _parse_rows(
                 truncated = True
                 continue  # keep reading so the row limit is still enforced
 
-            row_issues, transaction = _parse_row(row, row_number, header, columns)
+            row_issues, transaction = _parse_row(row, row_number, header, columns, date_order)
             if transaction is not None:
                 first_seen = seen_ids.setdefault(transaction.id, row_number)
                 if first_seen == row_number:
@@ -363,7 +475,11 @@ def _capped(issues: list[CsvIssue], *, truncated: bool) -> list[CsvIssue]:
 
 
 def _parse_row(
-    row: list[str], row_number: int, header: list[str], columns: dict[str, int]
+    row: list[str],
+    row_number: int,
+    header: list[str],
+    columns: dict[str, int],
+    date_order: DateOrder,
 ) -> tuple[list[CsvIssue], BankTransaction | None]:
     if len(row) != len(header):
         message = f"expected {len(header)} fields, found {len(row)}"
@@ -379,19 +495,22 @@ def _parse_row(
 
     posted_date: date | None = None
     try:
-        posted_date = parse_csv_date(cell("date"))
+        posted_date = parse_csv_date(strip_bidi_controls(cell("date")), date_order)
     except ValueError as exc:
         problem("date", str(exc))
 
-    description = cell("description")
-    if not description:
+    description = normalize_for_display(cell("description"))
+    if description is None:
         problem("description", "description is empty")
 
     amount: Decimal | None = None
     try:
-        amount = parse_amount(cell("amount"))
+        amount = parse_amount(strip_bidi_controls(cell("amount")))
     except AmountParseError:
-        problem("amount", "invalid amount: expected a US amount such as -1,234.56 or (12.00)")
+        problem(
+            "amount",
+            "invalid amount: expected an amount such as -1,234.56, (12.00) or 12.00-",
+        )
 
     transaction_id = f"txn-{row_number:06d}"
     if TRANSACTION_ID_COLUMN in columns and (provided := cell(TRANSACTION_ID_COLUMN)):
@@ -404,7 +523,7 @@ def _parse_row(
                 "letters, digits, '.', '_', ':' or '-'",
             )
 
-    if issues or posted_date is None or amount is None:
+    if issues or posted_date is None or amount is None or description is None:
         return issues, None
     try:
         transaction = BankTransaction(
