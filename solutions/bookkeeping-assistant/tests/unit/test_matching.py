@@ -765,6 +765,15 @@ HARD_NEGATIVES = [
     ("שרון", "ברון", 0.0),
     ("מירון", "ירון", 0.0),
     ("ירון", "מירון", 0.0),
+    # Spelling variants only add or drop vav/yod; swapping one for the other is another name.
+    ("מספרת אורית", "מספרת אירית", 0.5),
+    ("מספרת אלונה", "מספרת אלינה", 0.5),
+    ("גולדה", "גלידה ויטמן", 0.0),
+    ("גלידה ויטמן", "גולדה", 0.0),
+    # A cut-off last word must keep 4+ letters and 3/4 of the document word.
+    ("סופר אלון", "סופר אלונית", 0.5),
+    ("קפה בית", "קפה ביתן", 0.5),
+    ("סופר דוג", "סופר דוגמה", 0.5),
 ]
 
 
@@ -791,6 +800,8 @@ def test_different_merchants_are_never_matched_on_exact_amount(
         ("סופר דוגמ", "סופר דוגמה", 1.0),  # description cut off by the bank
         ("סופר דוגמא", "סופר דוגמה", 1.0),  # spelling variant of a long word
         ("מאפית הדוגמה", "מאפיית הדוגמה", 1.0),  # defective vs full spelling
+        ("שוארמה דוגמה", "שווארמה דוגמה", 1.0),
+        ("שווארמה דוגמה", "שוארמה דוגמה", 1.0),
         ("הדוגמה", "דוגמה", 1.0),  # prefix letter on the bank side
         ("مطعم الياسمين", "مطعم الياسمين", 1.0),
         ("КАФЕ ПРИМЕР", "Кафе «Пример»", 1.0),

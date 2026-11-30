@@ -124,9 +124,9 @@ _LEGAL_SUFFIXES: Final = frozenset(
     }
 )
 
-# The Hebrew abbreviation of "new shekel" (shin, quote mark, het), with an ASCII quote, a
-# gershayim, a typographic quote or none.
-_SHEKEL_ABBREVIATION: Final = r"\u05e9(?:\"|\u05f4|\u201d)?\u05d7"
+# The Hebrew abbreviation of "new shekel" (shin, quote mark, het), with an ASCII double or
+# single quote, a gershayim or geresh, a typographic quote or none, as the currency field allows.
+_SHEKEL_ABBREVIATION: Final = r"\u05e9(?:\"|'|\u05f3|\u05f4|\u2019|\u201d)?\u05d7"
 # Letters that may not touch a label, so a label inside a word ("USDX", Hebrew words) is not one.
 _NOT_LETTER_BEFORE: Final = r"(?<![A-Z\u05d0-\u05ea])"
 _NOT_LETTER_AFTER: Final = r"(?![A-Z\u05d0-\u05ea])"

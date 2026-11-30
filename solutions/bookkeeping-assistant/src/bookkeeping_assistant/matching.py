@@ -88,11 +88,14 @@ example" (six letters) matches "example", while two short names never collide by
 first letter from each."""
 MIN_PREFIXED_WORD_LENGTH: Final = 5
 MIN_SPELLING_VARIANT_LENGTH: Final = 5
-"""Hebrew words this long (on both sides) also match when they differ only in the vowel letters
-vav and yod after the first letter, or a final alef written for a final he (full and defective
-spelling: two spellings of "example" with a final alef or he)."""
-MIN_TRUNCATED_WORD_LENGTH: Final = 3
-"""A bank description's last word may be cut off; it still matches if at least this long."""
+"""Hebrew words this long (on both sides) also match when they are full and defective spellings
+of one word: one is the other with extra vav or yod letters after the first letter, and a final
+alef may stand for a final he. Swapping vav for yod is a different word, never a variant."""
+MIN_TRUNCATED_WORD_LENGTH: Final = 4
+"""A bank description's last word may be cut off; it still matches if at least this long ..."""
+MIN_TRUNCATED_SHARE: Final = 0.75
+"""... and keeps at least this share of the document word's letters, so a shorter name that
+happens to start another one ("Alon" in "Alonit") is not read as a cut-off."""
 PARTIAL_NAME_CAP: Final = 0.5
 """Ceiling on the similarity of non-Latin names when any document word is not found. It is
 below the default `vendor_min_similarity` (0.6), so a shared generic word ("supermarket",
@@ -149,8 +152,9 @@ def vendor_similarity(document_key: str | None, transaction_key: str | None) -> 
     - or equals it with one Hebrew prefix letter (`HEBREW_PREFIX_LETTERS`) removed from one of
       the two words, when that word has at least `MIN_PREFIXED_WORD_LENGTH` letters;
     - or is a Hebrew spelling variant of it (see `MIN_SPELLING_VARIANT_LENGTH`);
-    - or is the transaction's last word, at least `MIN_TRUNCATED_WORD_LENGTH` letters long, and
-      a prefix of it (the bank cut the description off).
+    - or is the transaction's last word, at least `MIN_TRUNCATED_WORD_LENGTH` letters long and
+      `MIN_TRUNCATED_SHARE` of its length, and a prefix of it (the bank cut the description
+      off).
 
     Keys whose letters share no script cannot be compared and score 0 (see
     `vendors_comparable`).
@@ -210,6 +214,7 @@ def _word_found(document_word: str, transaction_words: list[str]) -> bool:
     last = transaction_words[-1]
     return (
         len(last) >= MIN_TRUNCATED_WORD_LENGTH
+        and len(last) >= MIN_TRUNCATED_SHARE * len(document_word)
         and has_letter(last)
         and len(document_word) > len(last)
         and document_word.startswith(last)
@@ -242,16 +247,31 @@ def _spelling_variants(a: str, b: str) -> bool:
         return False
     if _key_scripts(a) != {Script.HEBREW} or _key_scripts(b) != {Script.HEBREW}:
         return False
-    return _spelling_skeleton(a) == _spelling_skeleton(b)
+    a, b = _final_alef_as_he(a), _final_alef_as_he(b)
+    shorter, longer = sorted((a, b), key=len)
+    return _by_deleting_vowel_letters(longer, shorter)
 
 
-def _spelling_skeleton(word: str) -> str:
-    """Drop vav and yod after the first letter and read a final alef as he."""
-    rest = "".join(char for char in word[1:] if char not in _HEBREW_VOWEL_LETTERS)
-    skeleton = word[0] + rest
-    if skeleton.endswith(_HEBREW_ALEF):
-        skeleton = skeleton[:-1] + _HEBREW_HE
-    return skeleton
+def _final_alef_as_he(word: str) -> str:
+    return word[:-1] + _HEBREW_HE if word.endswith(_HEBREW_ALEF) else word
+
+
+def _by_deleting_vowel_letters(longer: str, shorter: str) -> bool:
+    """True if `shorter` is `longer` with some vav/yod letters after the first letter deleted.
+
+    Two pointers: every letter of `longer` either matches the next letter of `shorter` or is a
+    deletable vav/yod. Matching greedily is safe because only vav/yod may be skipped, so taking
+    a match never rules out a later one that skipping would have allowed.
+    """
+    if not shorter or shorter[0] != longer[0]:
+        return False
+    position = 1
+    for char in longer[1:]:
+        if position < len(shorter) and char == shorter[position]:
+            position += 1
+        elif char not in _HEBREW_VOWEL_LETTERS:
+            return False
+    return position == len(shorter)
 
 
 # ----------------------------------------------------------------------------- matching

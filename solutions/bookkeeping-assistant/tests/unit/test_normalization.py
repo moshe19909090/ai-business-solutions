@@ -939,6 +939,9 @@ def test_shekel_aliases(raw: str) -> None:
         ({"total": '45.90 ש"ח'}, "ILS", "45.90", ()),
         ({"total": "45.90ש״ח"}, "ILS", "45.90", ()),
         ({"total": "45.90 שח"}, "ILS", "45.90", ()),
+        ({"total": "45.90 ש'ח"}, "ILS", "45.90", ()),
+        ({"total": "45.90 ש׳ח"}, "ILS", "45.90", ()),  # geresh
+        ({"total": "45.90 ש’ח"}, "ILS", "45.90", ()),
         ({"total": "45.90 אש״ח"}, None, None, (I.TOTAL_INVALID, I.CURRENCY_MISSING)),
         # A bare "$" on one amount contradicts a shekel label on another.
         ({"total": "$45.90", "tax": "₪0.95"}, None, "45.90", (I.CURRENCY_AMBIGUOUS,)),
