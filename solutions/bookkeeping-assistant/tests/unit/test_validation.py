@@ -222,7 +222,7 @@ def unmatched(transaction_id: str, candidates: tuple[MatchCandidate, ...] = ()) 
 def ambiguous(
     transaction_id: str,
     documents: tuple[str, ...],
-    tied: tuple[str, ...] | None,
+    tied: tuple[str, ...],
     assumptions: tuple[MatchAssumption, ...] = (),
 ) -> MatchResult:
     return MatchResult(
@@ -230,7 +230,7 @@ def ambiguous(
         status=MatchStatus.AMBIGUOUS,
         candidates=tuple(candidate(transaction_id, d, assumptions=assumptions) for d in documents),
         ambiguity_reasons=(AmbiguityReason.MULTIPLE_DOCUMENTS,),
-        tied_document_ids=tuple(sorted(did(d) for d in tied)) if tied else (),
+        tied_document_ids=tuple(sorted(did(d) for d in tied)),
     )
 
 
@@ -627,13 +627,6 @@ class TestAmbiguousMatch:
         assert finding.next_action is NextAction.CHOOSE_MATCHING_DOCUMENT
         assert finding.rule.parameters["account_currency"] == "USD"
 
-    def test_falls_back_to_candidates_when_tied_set_is_empty(self) -> None:
-        docs = [doc(n) for n in "ab"]
-        result = ambiguous("t1", ("a", "b"), None)
-        finding = the(ambiguous_match(make_ctx([txn(1)], docs, results=[result])))
-        assert finding.document_ids == tuple(sorted((did("a"), did("b"))))
-        assert finding.params == {"count": "2"}
-
     def test_hints_come_from_tied_candidates(self) -> None:
         docs = [doc(n) for n in "ab"]
         result = ambiguous(
@@ -659,15 +652,8 @@ class TestIssueTable:
 
     def test_special_cases(self) -> None:
         assert ISSUE_HANDLING[NormalizationIssue.DATE_AMBIGUOUS].handling is IssueHandling.HINT_ONLY
-        assert (
-            ISSUE_HANDLING[NormalizationIssue.CURRENCY_UNSUPPORTED].handling
-            is IssueHandling.IGNORED
-        )
         reasons = {i for i, r in ISSUE_HANDLING.items() if r.handling is IssueHandling.REASON}
-        assert reasons == set(NormalizationIssue) - {
-            NormalizationIssue.DATE_AMBIGUOUS,
-            NormalizationIssue.CURRENCY_UNSUPPORTED,
-        }
+        assert reasons == set(NormalizationIssue) - {NormalizationIssue.DATE_AMBIGUOUS}
 
     @pytest.mark.parametrize("issue", list(NormalizationIssue))
     def test_each_issue_in_isolation(self, issue: NormalizationIssue) -> None:

@@ -1,6 +1,7 @@
 import datetime as dt
 import hashlib
 import random
+import re
 from decimal import ROUND_DOWN, Context, Decimal, localcontext
 
 import pytest
@@ -18,6 +19,8 @@ from bookkeeping_assistant.ingestion import DuplicateUpload, ParsedTransactions
 from bookkeeping_assistant.messages import Locale, render
 from bookkeeping_assistant.models import (
     BankTransaction,
+    EvidenceField,
+    FindingHint,
     FindingType,
     MediaType,
     Severity,
@@ -288,10 +291,71 @@ def test_extraction_missing_for_a_source_raises() -> None:
         inputs.build()
 
 
-def test_date_order_dmy_is_not_supported_yet() -> None:
-    config = ReviewConfig(regional=RegionalFormat(date_order=DateOrder.DMY))
-    with pytest.raises(NotImplementedError):
-        Inputs().build(config=config)
+def ils_dmy_config() -> ReviewConfig:
+    return ReviewConfig(
+        account=AccountProfile(currency="ILS"),
+        regional=RegionalFormat(date_order=DateOrder.DMY),
+        missing_document_threshold=Decimal("250.00"),
+        high_severity_delta=Decimal("180.00"),
+    )
+
+
+def ils_inputs() -> Inputs:
+    inputs = Inputs()
+    posted = dt.date(2026, 3, 5)
+    inputs.transactions = [txn(1, "-320.00", "ACME HARDWARE", posted)]
+    inputs.documents = [source("acme"), source("usd")]
+    inputs.extractions = [
+        extraction("acme", "Acme Hardware", "\u20aa310.00", date="05/03/2026", currency="ILS"),
+        extraction("usd", "Other Shop", "$50.00", date="2026-03-05", currency="USD"),
+    ]
+    inputs.duplicates = []
+    return inputs
+
+
+def test_dmy_ils_report_reads_day_first_dates_and_hints() -> None:
+    report = ils_inputs().build(config=ils_dmy_config())
+    acme = next(d for d in report.documents if d.document_id == source("acme").id)
+    assert acme.document_date == dt.date(2026, 3, 5)
+    assert acme.currency == "ILS"
+    mismatch = next(f for f in report.findings if f.type is FindingType.AMOUNT_MISMATCH)
+    assert mismatch.params["currency"] == "ILS"
+    assert mismatch.params["difference"] == "10.00"
+    assert FindingHint.DATE_AMBIGUOUS in mismatch.hints
+    assert source("acme").id in mismatch.document_ids
+
+
+def test_ils_account_excludes_usd_document_without_conversion() -> None:
+    report = ils_inputs().build(config=ils_dmy_config())
+    assert [e.document_id for e in report.excluded_documents] == [source("usd").id]
+    incomplete = next(f for f in report.findings if f.type is FindingType.INCOMPLETE_DOCUMENT)
+    assert incomplete.document_ids == (source("usd").id,)
+    assert "currency_mismatch" in {e.code for e in incomplete.evidence}
+    assert incomplete.severity is Severity.MEDIUM
+    total = next(e for e in incomplete.evidence if e.field is EvidenceField.DOCUMENT_TOTAL)
+    assert (total.value, total.currency) == ("50.00", "USD")
+    assert all(
+        f.document_ids != (source("usd").id,) or f.type is not FindingType.AMOUNT_MISMATCH
+        for f in report.findings
+    )
+
+
+def test_hebrew_report_renders_rtl_with_identical_structure() -> None:
+    english = Inputs().build(locale=Locale.EN)
+    hebrew = Inputs().build(locale=Locale.HE)
+    assert hebrew.direction == "rtl"
+    assert [f.id for f in hebrew.findings] == [f.id for f in english.findings]
+    for left, right in zip(english.findings, hebrew.findings, strict=True):
+        assert left.params == right.params
+        assert left.hints == right.hints
+        assert left.next_action is right.next_action
+        assert [e.code for e in left.evidence] == [e.code for e in right.evidence]
+        assert re.search(r"[\u05d0-\u05ea]", right.title)
+        assert re.search(r"[\u05d0-\u05ea]", right.explanation)
+    missing = next(f for f in hebrew.findings if f.type is FindingType.MISSING_DOCUMENT)
+    for name in ("amount", "threshold"):
+        assert f"\u2066{missing.params[name]}\u2069" in missing.explanation
+    assert re.search(r"[\u05d0-\u05ea]", hebrew.disclaimer)
 
 
 def test_ils_account_report_uses_ils_params() -> None:

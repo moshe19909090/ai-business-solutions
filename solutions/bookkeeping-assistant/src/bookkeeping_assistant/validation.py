@@ -49,7 +49,6 @@ from bookkeeping_assistant.models import (
     FindingType,
     MatchAssumption,
     MatchCandidate,
-    MatchResult,
     MatchStatus,
     NextAction,
     NormalizationIssue,
@@ -198,8 +197,6 @@ class IssueHandling(StrEnum):
     """Listed as a reason on the document's INCOMPLETE_DOCUMENT finding."""
     HINT_ONLY = "hint_only"
     """Never a finding of its own: shown as a hint on findings that use the document's date."""
-    IGNORED = "ignored"
-    """Deprecated; ignored."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,7 +229,6 @@ ISSUE_HANDLING: Final[Mapping[NormalizationIssue, IssueRule]] = {
     NormalizationIssue.CURRENCY_MISSING: IssueRule(_REASON, EvidenceField.DOCUMENT_CURRENCY),
     NormalizationIssue.CURRENCY_INVALID: IssueRule(_REASON, EvidenceField.DOCUMENT_CURRENCY),
     NormalizationIssue.CURRENCY_AMBIGUOUS: IssueRule(_REASON, EvidenceField.DOCUMENT_CURRENCY),
-    NormalizationIssue.CURRENCY_UNSUPPORTED: IssueRule(IssueHandling.IGNORED),
     NormalizationIssue.DOCUMENT_NUMBER_INVALID: IssueRule(_REASON, EvidenceField.DOCUMENT_NUMBER),
 }
 """How every `NormalizationIssue` is handled. A test requires an entry for each member."""
@@ -336,13 +332,6 @@ def finding_id(rule_id: str, transaction_ids: Iterable[str], document_ids: Itera
 
 def _hints(assumptions: Iterable[MatchAssumption]) -> set[FindingHint]:
     return {FindingHint(assumption.value) for assumption in assumptions}
-
-
-def _tied_documents(result: MatchResult) -> tuple[str, ...]:
-    if result.tied_document_ids:
-        return result.tied_document_ids
-    # Fallback until the matcher fills tied_document_ids (removed at integration)
-    return tuple(sorted(c.document_id for c in result.candidates))
 
 
 class _View:
@@ -803,7 +792,7 @@ def ambiguous_match(ctx: RuleContext) -> tuple[Finding, ...]:
         if result.status is not MatchStatus.AMBIGUOUS:
             continue
         transaction = view.transactions[result.transaction_id]
-        tied = _tied_documents(result)
+        tied = result.tied_document_ids
         by_document = {c.document_id: c for c in result.candidates}
         evidence = view.bank(transaction)
         hints: set[FindingHint] = set()
@@ -959,7 +948,7 @@ def unmatched_document(ctx: RuleContext) -> tuple[Finding, ...]:
     taken = {r.document_id for r in ctx.matching.results if r.document_id is not None}
     for result in ctx.matching.results:
         if result.status is MatchStatus.AMBIGUOUS:
-            taken.update(_tied_documents(result))
+            taken.update(result.tied_document_ids)
     candidates: dict[str, list[MatchCandidate]] = defaultdict(list)
     for result in ctx.matching.results:
         for candidate in result.candidates:
