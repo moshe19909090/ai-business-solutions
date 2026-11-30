@@ -39,6 +39,7 @@ from bookkeeping_assistant.messages import (
 )
 from bookkeeping_assistant.models import (
     BankTransaction,
+    Direction,
     DocumentType,
     Evidence,
     EvidenceField,
@@ -99,6 +100,31 @@ class RuleContext:
     config: ReviewConfig
     locale: Locale = Locale.EN
 
+    def __post_init__(self) -> None:
+        """Put every collection in canonical order, then check the IDs.
+
+        Runs for every construction path, so a directly built context is checked and sorted
+        too, and order-dependent rules (probable-duplicate clustering) never see input order.
+        """
+        object.__setattr__(
+            self,
+            "transactions",
+            tuple(sorted(self.transactions, key=lambda t: (t.row_number, t.id))),
+        )
+        object.__setattr__(self, "sources", tuple(sorted(self.sources, key=lambda s: s.id)))
+        object.__setattr__(
+            self, "extractions", tuple(sorted(self.extractions, key=lambda e: e.document_id))
+        )
+        object.__setattr__(
+            self, "documents", tuple(sorted(self.documents, key=lambda d: d.document_id))
+        )
+        object.__setattr__(
+            self,
+            "duplicate_uploads",
+            tuple(sorted(self.duplicate_uploads, key=lambda d: (d.upload_index, d.document_id))),
+        )
+        self._check()
+
     @classmethod
     def build(
         cls,
@@ -115,25 +141,21 @@ class RuleContext:
         """Create a context in a canonical order.
 
         Raises:
-            ValueError: IDs are duplicated, or the ID sets disagree (an extraction or normalized
-                document without a source document, a normalized document without an extraction
-                or the reverse, a match result or exclusion for an unknown transaction or
-                document, a duplicate upload of an unknown document).
+            ValueError: IDs are duplicated, or the ID sets disagree. Every source document needs
+                exactly one extraction and one normalized document and the reverse; every outflow
+                needs exactly one match result and other transactions none; matching must not
+                reference unknown documents; a duplicate upload must reference a known source.
         """
-        ctx = cls(
-            transactions=tuple(sorted(transactions, key=lambda t: (t.row_number, t.id))),
-            sources=tuple(sorted(sources, key=lambda s: s.id)),
-            extractions=tuple(sorted(extractions, key=lambda e: e.document_id)),
-            documents=tuple(sorted(documents, key=lambda d: d.document_id)),
+        return cls(
+            transactions=tuple(transactions),
+            sources=tuple(sources),
+            extractions=tuple(extractions),
+            documents=tuple(documents),
             matching=matching,
-            duplicate_uploads=tuple(
-                sorted(duplicate_uploads, key=lambda d: (d.upload_index, d.document_id))
-            ),
+            duplicate_uploads=tuple(duplicate_uploads),
             config=config,
             locale=locale,
         )
-        ctx._check()
-        return ctx
 
     def _check(self) -> None:
         transaction_ids = _unique([t.id for t in self.transactions], "transaction")
@@ -142,11 +164,17 @@ class RuleContext:
         document_ids = _unique([d.document_id for d in self.documents], "normalized document")
         if extraction_ids != document_ids:
             raise ValueError("extractions and normalized documents must cover the same documents")
-        if not document_ids <= source_ids:
-            raise ValueError("every extraction and document must reference a source document")
+        if document_ids != source_ids:
+            raise ValueError(
+                "every source document needs an extraction and a normalized document, and"
+                " every extraction and document must reference a source document"
+            )
         result_ids = _unique([r.transaction_id for r in self.matching.results], "match result")
         if not result_ids <= transaction_ids:
             raise ValueError("a match result references an unknown transaction")
+        outflow_ids = {t.id for t in self.transactions if t.direction is Direction.OUTFLOW}
+        if result_ids != outflow_ids:
+            raise ValueError("there must be exactly one match result for every outflow")
         referenced = {c.document_id for r in self.matching.results for c in r.candidates}
         referenced |= {e.document_id for e in self.matching.excluded_documents}
         if not referenced <= document_ids:
@@ -218,6 +246,21 @@ EXCLUSION_FIELDS: Final[Mapping[DocumentExclusion, EvidenceField]] = {
 }
 """The AI-read field behind each matcher exclusion. A test requires an entry for each member."""
 
+_EXCLUSION_EXPLAINED_BY: Final[Mapping[DocumentExclusion, frozenset[NormalizationIssue]]] = {
+    DocumentExclusion.UNREADABLE: frozenset(
+        {NormalizationIssue.EXTRACTION_FAILED, NormalizationIssue.DOCUMENT_UNREADABLE}
+    ),
+    DocumentExclusion.TOTAL_UNAVAILABLE: frozenset(
+        {NormalizationIssue.TOTAL_MISSING, NormalizationIssue.TOTAL_INVALID}
+    ),
+    DocumentExclusion.DATE_UNAVAILABLE: frozenset(
+        {NormalizationIssue.DATE_MISSING, NormalizationIssue.DATE_INVALID}
+    ),
+    DocumentExclusion.TOTAL_NOT_POSITIVE: frozenset({NormalizationIssue.TOTAL_NOT_POSITIVE}),
+    DocumentExclusion.CURRENCY_MISMATCH: frozenset(),
+}
+"""Issues that already explain an exclusion, so the exclusion is not a separate cause."""
+
 # EvidenceField -> (attribute of DocumentExtraction, source_ref name, kind)
 _AI_FIELDS: Final[Mapping[EvidenceField, tuple[str, str, str]]] = {
     EvidenceField.DOCUMENT_TYPE: ("document_type", "type", "text"),
@@ -265,6 +308,11 @@ def _scaled(ratio: Decimal, amount: Decimal) -> Decimal:
 def _share(part: Decimal, whole: Decimal) -> str:
     with localcontext(MONEY_CONTEXT):
         return str((part / whole).quantize(Decimal("0.0001")))
+
+
+def _outflow_total(transaction: BankTransaction, delta: Decimal) -> Decimal:
+    with localcontext(MONEY_CONTEXT):
+        return transaction.amount.copy_abs() - delta
 
 
 def _display(text: str) -> str:
@@ -407,6 +455,8 @@ class _View:
         value, currency = cleaned, None
         document = self.documents[document_id]
         normalized = getattr(document, _NORMALIZED_ATTRIBUTE[field]) if kind != "text" else None
+        if field is EvidenceField.DOCUMENT_CURRENCY and document.currency is not None:
+            value = document.currency  # the ISO code normalization resolved; raw text below
         if normalized is not None:
             if kind == "money":
                 value, currency = _money(normalized), document.currency
@@ -468,6 +518,13 @@ class _View:
         rows = {t.id: t.row_number for t in self.ctx.transactions}
         transactions = tuple(sorted(set(transaction_ids), key=lambda t: (rows[t], t)))
         documents = tuple(sorted(set(document_ids)))
+        hints = set(hints)
+        if any(
+            NormalizationIssue.DATE_AMBIGUOUS in self.documents[d].issues
+            for d in documents
+            if d in self.documents
+        ):
+            hints.add(FindingHint.DATE_AMBIGUOUS)
         locale = self.ctx.locale
         return Finding(
             id=finding_id(rule_id, transactions, documents),
@@ -503,7 +560,7 @@ def missing_document(ctx: RuleContext) -> tuple[Finding, ...]:
     findings = []
     for result in ctx.matching.results:
         transaction = view.transactions[result.transaction_id]
-        if result.status is not MatchStatus.UNMATCHED or abs(transaction.amount) < threshold:
+        if result.status is not MatchStatus.UNMATCHED or transaction.amount.copy_abs() < threshold:
             continue
         evidence = view.bank(transaction)
         evidence.append(
@@ -555,7 +612,7 @@ def amount_mismatch(ctx: RuleContext) -> tuple[Finding, ...]:
             continue
         transaction = view.transactions[result.transaction_id]
         document = view.documents[candidate.document_id]
-        total = document.total if document.total is not None else abs(transaction.amount) - delta
+        total = document.total if document.total is not None else _outflow_total(transaction, delta)
         size = delta.copy_abs()
         high = size > config.high_severity_delta or size > _scaled(
             config.high_severity_ratio, total
@@ -688,12 +745,17 @@ def duplicate_document_probable(ctx: RuleContext) -> tuple[Finding, ...]:
             if len(cluster) < 2:
                 continue
             ids = [d.document_id for d in cluster]
+            currencies = sorted({d.currency for d in cluster if d.currency})
+            ref = "computed:duplicate_key"
             evidence: list[Evidence] = [
+                view.computed(EvidenceField.VENDOR_MATCH_KEY, key[0], ref),
                 view.computed(
-                    EvidenceField.DUPLICATE_KEY,
-                    f"{key[0]} | {key[2]} | {_money(key[1])}",
-                    f"computed:duplicate_key:{ids[0]}",
-                )
+                    EvidenceField.NORMALIZED_VALUE,
+                    _money(key[1]),
+                    ref,
+                    currency=currencies[0] if len(currencies) == 1 else None,
+                ),
+                view.computed(EvidenceField.NORMALIZED_VALUE, key[2], ref),
             ]
             for document_id in ids:
                 evidence.extend(view.upload(document_id))
@@ -723,7 +785,12 @@ def duplicate_document_probable(ctx: RuleContext) -> tuple[Finding, ...]:
 
 
 def ambiguous_match(ctx: RuleContext) -> tuple[Finding, ...]:
-    """A transaction with near-tied documents, none chosen automatically."""
+    """A transaction with near-tied documents, none chosen automatically.
+
+    `count` is the number of near-equal alternatives: the tied documents plus the distinct
+    other transactions competing for them (`competing_candidates`). Each competing candidate is
+    shown as a transaction ID and a score, with `source_ref` `match:<other_txn>:<doc>`.
+    """
     view = _View(ctx)
     findings = []
     for result in ctx.matching.results:
@@ -740,11 +807,22 @@ def ambiguous_match(ctx: RuleContext) -> tuple[Finding, ...]:
             evidence.extend(view.upload(document_id))
             evidence.extend(view.core_ai(document_id))
             evidence.extend(view.candidate(candidate))
+        competitors = sorted({c.transaction_id for c in result.competing_candidates})
+        for competitor in sorted(
+            result.competing_candidates, key=lambda c: (c.transaction_id, c.document_id)
+        ):
+            ref = f"match:{competitor.transaction_id}:{competitor.document_id}"
+            evidence.append(
+                view.computed(EvidenceField.TRANSACTION_ID, competitor.transaction_id, ref)
+            )
+            evidence.append(
+                view.computed(EvidenceField.MATCH_SCORE, f"{competitor.breakdown.total:.4f}", ref)
+            )
         findings.append(
             view.finding(
                 rule_id="ambiguous_match",
                 message=FindingMessage.AMBIGUOUS_MATCH,
-                params={"count": str(len(tied))},
+                params={"count": str(len(tied) + len(competitors))},
                 severity=Severity.MEDIUM,
                 next_action=NextAction.CHOOSE_MATCHING_DOCUMENT,
                 transaction_ids=(transaction.id,),
@@ -786,8 +864,14 @@ def incomplete_document(ctx: RuleContext) -> tuple[Finding, ...]:
         issues = [i for i in document.issues if ISSUE_HANDLING[i].handling is IssueHandling.REASON]
         exclusions = view.excluded.get(document_id, ())
         difference = arithmetic_difference(document)
-        arithmetic_off = difference is not None and abs(difference) > tolerance
-        count = len(issues) + len(exclusions) + int(arithmetic_off)
+        arithmetic_off = difference is not None and difference.copy_abs() > tolerance
+        explained = {
+            exclusion
+            for exclusion in exclusions
+            if _EXCLUSION_EXPLAINED_BY[exclusion] & set(issues)
+        }
+        # Count distinct causes: an exclusion an issue already explains is a consequence.
+        count = len(issues) + len(exclusions) - len(explained) + int(arithmetic_off)
         if count == 0:
             continue
         evidence = view.upload(document_id)
@@ -886,9 +970,11 @@ def unmatched_document(ctx: RuleContext) -> tuple[Finding, ...]:
         for candidate in seen[:MAX_UNMATCHED_DOCUMENT_CANDIDATES]:
             ref = f"match:{candidate.transaction_id}:{document_id}"
             evidence.append(
-                view.computed(EvidenceField.CANDIDATE_DOCUMENT, candidate.transaction_id, ref)
+                view.computed(EvidenceField.TRANSACTION_ID, candidate.transaction_id, ref)
             )
-            evidence.extend(view.candidate(candidate))
+            evidence.append(
+                view.computed(EvidenceField.MATCH_SCORE, f"{candidate.breakdown.total:.4f}", ref)
+            )
         findings.append(
             view.finding(
                 rule_id="unmatched_document",

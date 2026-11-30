@@ -553,7 +553,11 @@ class TestProbableDuplicates:
         assert finding.document_ids == tuple(sorted((did("a"), did("b"))))
         assert finding.transaction_ids == ()
         assert finding.next_action is NextAction.CONFIRM_DUPLICATE
-        assert evidence_of(finding, EvidenceField.DUPLICATE_KEY)
+        assert evidence_of(finding, EvidenceField.VENDOR_MATCH_KEY) == ["SAMPLE COFFEE"]
+        assert evidence_of(finding, EvidenceField.NORMALIZED_VALUE) == ["12.40", "2026-03-10"]
+        keyed = [e for e in finding.evidence if e.source_ref == "computed:duplicate_key"]
+        assert len(keyed) == 3
+        assert [e.currency for e in keyed] == [None, "USD", None]
 
     @pytest.mark.parametrize(
         ("other", "flagged"),
@@ -724,7 +728,7 @@ class TestIncompleteDocument:
         document = doc("a", on=None, issues=(NormalizationIssue.DATE_MISSING,))
         finding = the(self.run(document, excluded=(DocumentExclusion.DATE_UNAVAILABLE,)))
         assert finding.severity is Severity.MEDIUM
-        assert finding.params == {"count": "2"}
+        assert finding.params == {"count": "1"}  # the exclusion is a consequence of the issue
         codes = {e.code for e in finding.evidence if e.code}
         assert codes == {"date_missing", "date_unavailable"}
         reason = next(e for e in finding.evidence if e.field is EvidenceField.EXCLUSION_REASON)
@@ -858,7 +862,11 @@ class TestUnmatchedDocument:
 
         results = [matched("t1", "a"), unmatched("t2", (candidate("t2", "b"),))]
         finding = the(unmatched_document(make_ctx([txn(1), txn(2)], docs, results=results)))
-        assert evidence_of(finding, EvidenceField.CANDIDATE_DOCUMENT) == ["t2"]
+        assert evidence_of(finding, EvidenceField.TRANSACTION_ID) == ["t2"]
+        assert evidence_of(finding, EvidenceField.CANDIDATE_DOCUMENT) == []
+        assert len(evidence_of(finding, EvidenceField.MATCH_SCORE)) == 1
+        refs = {e.source_ref for e in finding.evidence if e.field is EvidenceField.TRANSACTION_ID}
+        assert refs == {f"match:t2:{did('b')}"}
 
 
 # ----------------------------------------------------------------------------- run_rules
@@ -1095,3 +1103,268 @@ class TestRuleContextBuild:
     def test_duplicate_ids(self) -> None:
         with pytest.raises(ValueError, match="duplicate transaction"):
             make_ctx([txn(1), txn(1)], [], results=[])
+
+
+# ----------------------------------------------------------------------------- review fixes
+
+
+LOW_PRECISION = Context(prec=2, rounding=ROUND_DOWN)
+
+
+class TestDecimalContextIndependence:
+    def test_missing_threshold_boundary_under_low_precision(self) -> None:
+        config = ReviewConfig(missing_document_threshold=Decimal("123.00"))
+        results = {}
+        for amount in ("-123.45", "-123.00", "-122.99"):
+            ctx = make_ctx([txn(1, amount=amount)], [], results=[unmatched("t1")], config=config)
+            with localcontext(LOW_PRECISION):
+                results[amount] = missing_document(ctx)
+            assert results[amount] == missing_document(ctx)
+        assert len(results["-123.45"]) == 1
+        assert len(results["-123.00"]) == 1
+        assert results["-122.99"] == ()
+
+    def test_arithmetic_tolerance_boundary_under_low_precision(self) -> None:
+        for total, flagged in (("1000.02", True), ("1000.01", False), ("999.98", True)):
+            document = doc("a", subtotal="1000.00", total=total)
+            ctx = make_ctx([], [document], results=[])
+            with localcontext(LOW_PRECISION):
+                assert bool(incomplete_document(ctx)) is flagged
+
+    def test_amount_mismatch_boundaries_under_low_precision(self) -> None:
+        ctx = make_ctx(
+            [txn(1, amount="-1050.01")],
+            [doc("a", total="1000.00")],
+            results=[matched("t1", "a", "50.01")],
+        )
+        with localcontext(LOW_PRECISION):
+            finding = the(amount_mismatch(ctx))
+        assert finding.severity is Severity.HIGH
+        assert finding.params["difference"] == "50.01"
+        assert run_rules(ctx) == run_rules_low(ctx)
+
+
+def run_rules_low(ctx: RuleContext) -> tuple[Finding, ...]:
+    with localcontext(LOW_PRECISION):
+        return run_rules(ctx)
+
+
+class TestDateAmbiguousHint:
+    AMBIGUOUS = (NormalizationIssue.DATE_AMBIGUOUS,)
+
+    def test_amount_mismatch(self) -> None:
+        ctx = make_ctx(
+            [txn(1, amount="-105.00")],
+            [doc("a", total="100.00", issues=self.AMBIGUOUS)],
+            results=[matched("t1", "a", "5.00")],
+        )
+        assert FindingHint.DATE_AMBIGUOUS in the(amount_mismatch(ctx)).hints
+
+    def test_probable_duplicate_unmatched_and_exact(self) -> None:
+        docs = [doc("a", issues=self.AMBIGUOUS), doc("b")]
+        ctx = make_ctx([], docs, results=[])
+        assert FindingHint.DATE_AMBIGUOUS in the(duplicate_document_probable(ctx)).hints
+        unmatched_findings = unmatched_document(ctx)
+        by_doc = {f.document_ids[0]: f for f in unmatched_findings}
+        assert FindingHint.DATE_AMBIGUOUS in by_doc[did("a")].hints
+        assert FindingHint.DATE_AMBIGUOUS not in by_doc[did("b")].hints
+        dup = DuplicateUpload(document_id=did("a"), upload_index=5, filename="x.pdf")
+        exact = the(duplicate_document_exact(make_ctx([], docs, results=[], duplicates=[dup])))
+        assert FindingHint.DATE_AMBIGUOUS in exact.hints
+
+    def test_ambiguous_match_and_no_hint_otherwise(self) -> None:
+        docs = [doc("a", issues=self.AMBIGUOUS), doc("b")]
+        result = ambiguous("t1", ("a", "b"), ("a", "b"))
+        finding = the(ambiguous_match(make_ctx([txn(1)], docs, results=[result])))
+        assert list(finding.hints) == [FindingHint.DATE_AMBIGUOUS]
+        plain = make_ctx([], [doc("a")], results=[])
+        assert the(unmatched_document(plain)).hints == ()
+
+    def test_hint_not_duplicated_with_matcher_assumption(self) -> None:
+        docs = [doc("a", total="100.00", issues=self.AMBIGUOUS)]
+        ctx = make_ctx(
+            [txn(1, amount="-105.00")],
+            docs,
+            results=[matched("t1", "a", "5.00", (MatchAssumption.DATE_AMBIGUOUS,))],
+        )
+        hints = the(amount_mismatch(ctx)).hints
+        assert hints.count(FindingHint.DATE_AMBIGUOUS) == 1
+
+    def test_date_ambiguous_alone_still_no_incomplete_finding(self) -> None:
+        ctx = make_ctx([], [doc("a", issues=self.AMBIGUOUS)], results=[])
+        assert incomplete_document(ctx) == ()
+
+
+class TestSharedDocumentAmbiguity:
+    def shared(self) -> Finding:
+        competitor = candidate("t2", "a", total=0.8)
+        own = MatchResult(
+            transaction_id="t1",
+            status=MatchStatus.AMBIGUOUS,
+            candidates=(candidate("t1", "a"),),
+            ambiguity_reasons=(AmbiguityReason.SHARED_DOCUMENT,),
+            competing_candidates=(competitor,),
+            tied_document_ids=(did("a"),),
+        )
+        other = MatchResult(
+            transaction_id="t2",
+            status=MatchStatus.AMBIGUOUS,
+            candidates=(competitor,),
+            ambiguity_reasons=(AmbiguityReason.SHARED_DOCUMENT,),
+            competing_candidates=(candidate("t1", "a"),),
+            tied_document_ids=(did("a"),),
+        )
+        ctx = make_ctx([txn(1), txn(2)], [doc("a")], results=[own, other])
+        return next(f for f in ambiguous_match(ctx) if f.transaction_ids == ("t1",))
+
+    def test_competitors_are_evidence_and_counted(self) -> None:
+        finding = self.shared()
+        assert finding.params == {"count": "2"}  # one tied document + one competing transaction
+        assert evidence_of(finding, EvidenceField.TRANSACTION_ID) == ["t2"]
+        refs = {e.source_ref for e in finding.evidence if e.field is EvidenceField.TRANSACTION_ID}
+        assert refs == {f"match:t2:{did('a')}"}
+        scores = [
+            e.value
+            for e in finding.evidence
+            if e.field is EvidenceField.MATCH_SCORE and e.source_ref == f"match:t2:{did('a')}"
+        ]
+        assert scores == ["0.8000"]
+        assert finding.transaction_ids == ("t1",)
+
+    def test_count_without_competitors_is_tied_documents(self) -> None:
+        docs = [doc("a"), doc("b")]
+        result = ambiguous("t1", ("a", "b"), ("a", "b"))
+        finding = the(ambiguous_match(make_ctx([txn(1)], docs, results=[result])))
+        assert finding.params == {"count": "2"}
+
+
+class TestIncompleteCountsCauses:
+    def run(
+        self, document: NormalizedDocument, exclusions: tuple[DocumentExclusion, ...]
+    ) -> Finding:
+        excluded = [ExcludedDocument(document_id=document.document_id, reasons=exclusions)]
+        ctx = make_ctx([], [document], results=[], excluded=excluded)
+        return the(incomplete_document(ctx))
+
+    @pytest.mark.parametrize(
+        ("issue", "exclusion"),
+        [
+            (NormalizationIssue.EXTRACTION_FAILED, DocumentExclusion.UNREADABLE),
+            (NormalizationIssue.DOCUMENT_UNREADABLE, DocumentExclusion.UNREADABLE),
+            (NormalizationIssue.TOTAL_MISSING, DocumentExclusion.TOTAL_UNAVAILABLE),
+            (NormalizationIssue.TOTAL_INVALID, DocumentExclusion.TOTAL_UNAVAILABLE),
+            (NormalizationIssue.DATE_MISSING, DocumentExclusion.DATE_UNAVAILABLE),
+            (NormalizationIssue.DATE_INVALID, DocumentExclusion.DATE_UNAVAILABLE),
+            (NormalizationIssue.TOTAL_NOT_POSITIVE, DocumentExclusion.TOTAL_NOT_POSITIVE),
+        ],
+    )
+    def test_explained_exclusion_is_one_cause(
+        self, issue: NormalizationIssue, exclusion: DocumentExclusion
+    ) -> None:
+        finding = self.run(doc("a", issues=(issue,)), (exclusion,))
+        assert finding.params == {"count": "1"}
+        codes = {e.code for e in finding.evidence if e.code}
+        assert codes == {issue.value, exclusion.value}  # both lines are still shown
+
+    def test_currency_mismatch_counts_on_its_own(self) -> None:
+        document = doc("a", currency="EUR", issues=(NormalizationIssue.TOTAL_MISSING,))
+        finding = self.run(
+            document, (DocumentExclusion.TOTAL_UNAVAILABLE, DocumentExclusion.CURRENCY_MISMATCH)
+        )
+        assert finding.params == {"count": "2"}
+
+    def test_unexplained_exclusion_counts(self) -> None:
+        finding = self.run(doc("a"), (DocumentExclusion.DATE_UNAVAILABLE,))
+        assert finding.params == {"count": "1"}
+
+    def test_every_exclusion_has_an_explanation_entry(self) -> None:
+        from bookkeeping_assistant.validation import _EXCLUSION_EXPLAINED_BY
+
+        assert set(_EXCLUSION_EXPLAINED_BY) == set(DocumentExclusion)
+
+
+class TestContextConstruction:
+    def test_every_source_needs_an_extraction_and_document(self) -> None:
+        document = doc("a")
+        extra = source("zzz")
+        with pytest.raises(ValueError, match="every source document needs"):
+            make_ctx([], [document], results=[], sources=[source_of(document), extra])
+
+    def test_every_outflow_needs_exactly_one_result(self) -> None:
+        with pytest.raises(ValueError, match="every outflow"):
+            make_ctx([txn(1)], [], results=[])
+
+    def test_inflow_must_have_no_result(self) -> None:
+        with pytest.raises(ValueError, match="every outflow"):
+            make_ctx([txn(1, amount="10.00")], [], results=[unmatched("t1")])
+
+    def test_direct_construction_is_checked_and_sorted(self) -> None:
+        documents = [doc("b"), doc("a")]
+        ctx = RuleContext(
+            transactions=(),
+            sources=tuple(source_of(d) for d in documents),
+            extractions=tuple(extraction_for(d) for d in documents),
+            documents=tuple(documents),
+            matching=MatchingOutcome(results=(), excluded_documents=()),
+            duplicate_uploads=(),
+            config=CONFIG,
+        )
+        ids = [d.document_id for d in ctx.documents]
+        assert ids == sorted(ids)
+        with pytest.raises(ValueError, match="same documents"):
+            RuleContext(
+                transactions=(),
+                sources=(),
+                extractions=(),
+                documents=tuple(documents),
+                matching=MatchingOutcome(results=(), excluded_documents=()),
+                duplicate_uploads=(),
+                config=CONFIG,
+            )
+
+    def test_probable_clusters_independent_of_construction_order(self) -> None:
+        documents = [doc(n, number=num) for n, num in (("a", "1"), ("b", "2"), ("c", None))]
+        outcomes = []
+        for ordering in (documents, documents[::-1]):
+            ctx = RuleContext(
+                transactions=(),
+                sources=tuple(source_of(d) for d in ordering),
+                extractions=tuple(extraction_for(d) for d in ordering),
+                documents=tuple(ordering),
+                matching=MatchingOutcome(results=(), excluded_documents=()),
+                duplicate_uploads=(),
+                config=CONFIG,
+            )
+            outcomes.append(duplicate_document_probable(ctx))
+        assert outcomes[0] == outcomes[1]
+
+
+class TestCurrencyEvidence:
+    def evidence_for(self, document: NormalizedDocument, raw: str) -> list[object]:
+        extraction = extraction_for(document, currency=raw)
+        ctx = make_ctx(
+            [txn(1, amount="-105.00")],
+            [document],
+            results=[matched("t1", "a", "5.00")],
+            extractions=[extraction],
+        )
+        from bookkeeping_assistant.validation import _View
+
+        item = _View(ctx).ai(document.document_id, EvidenceField.DOCUMENT_CURRENCY)
+        assert item is not None
+        return [item.value, item.raw_value, item.currency]
+
+    def test_resolved_code_is_the_value(self) -> None:
+        assert self.evidence_for(doc("a", currency="USD"), "US$") == ["USD", "US$", None]
+
+    def test_unresolved_currency_keeps_verbatim_text(self) -> None:
+        document = doc("a", currency=None, issues=(NormalizationIssue.CURRENCY_AMBIGUOUS,))
+        assert self.evidence_for(document, "$") == ["$", None, None]
+
+    def test_unparsed_total_keeps_text_without_currency(self) -> None:
+        document = doc("a", total=None, issues=(NormalizationIssue.TOTAL_INVALID,))
+        extraction = extraction_for(document, total="twelve")
+        ctx = make_ctx([], [document], results=[], extractions=[extraction])
+        finding = the(incomplete_document(ctx))
+        total = next(e for e in finding.evidence if e.field is EvidenceField.DOCUMENT_TOTAL)
+        assert (total.value, total.currency) == ("twelve", None)
