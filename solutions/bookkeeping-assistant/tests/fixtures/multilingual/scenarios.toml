@@ -363,6 +363,21 @@ total = "1234.56"
 currency = "ILS"
 issues_exclude = ["total_invalid", "currency_missing"]
 
+[[scenario.cases]]
+op = "normalize"
+fields = { total = "45.90 ש'ח" }
+null_fields = ["currency"]
+total = "45.90"
+currency = "ILS"
+issues_exclude = ["total_invalid", "currency_missing", "currency_invalid"]
+[[scenario.cases]]
+op = "normalize"
+fields = { total = "45.90 ש׳ח" }
+null_fields = ["currency"]
+total = "45.90"
+currency = "ILS"
+issues_exclude = ["total_invalid", "currency_missing", "currency_invalid"]
+
 [[scenario]]
 id = "ML-18"
 title = "Hebrew text with no currency leaves the currency unknown (never inferred as ILS)"
@@ -536,6 +551,32 @@ expect = [{ txn = "t1", status_not = "matched" }]
 op = "match"
 transactions = [{ id = "t1", date = "2026-03-02", description = "סופר פארם דוגמה", amount = "-54.90" }]
 documents = [{ label = "d1", vendor = "סופר פארם ניסוי", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מספרת אורית", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "מספרת אירית", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מספרת אלונה", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "מספרת אלינה", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "גולדה", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "גלידה ויטמן", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר אלון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "סופר אלונית", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "קפה בית", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "קפה ביתן", date = "2026-03-02", total = "54.90" }]
 expect = [{ txn = "t1", status_not = "matched" }]
 
 [[scenario]]
