@@ -246,6 +246,12 @@ EXCLUSION_FIELDS: Final[Mapping[DocumentExclusion, EvidenceField]] = {
 }
 """The AI-read field behind each matcher exclusion. A test requires an entry for each member."""
 
+_EXCLUSION_EXTRA_FIELDS: Final[Mapping[DocumentExclusion, tuple[EvidenceField, ...]]] = {
+    DocumentExclusion.CURRENCY_MISMATCH: (EvidenceField.DOCUMENT_TOTAL,),
+}
+"""Further AI-read fields to quote for an exclusion. A currency mismatch quotes the total as
+extracted, in the document's own currency, so the reviewer sees what was not compared."""
+
 _EXCLUSION_EXPLAINED_BY: Final[Mapping[DocumentExclusion, frozenset[NormalizationIssue]]] = {
     DocumentExclusion.UNREADABLE: frozenset(
         {NormalizationIssue.EXTRACTION_FAILED, NormalizationIssue.DOCUMENT_UNREADABLE}
@@ -900,6 +906,7 @@ def incomplete_document(ctx: RuleContext) -> tuple[Finding, ...]:
                 )
             )
             fields.append(field)
+            fields.extend(_EXCLUSION_EXTRA_FIELDS.get(exclusion, ()))
         if arithmetic_off and difference is not None:
             evidence.append(
                 view.computed(

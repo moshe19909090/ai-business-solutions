@@ -1368,3 +1368,25 @@ class TestCurrencyEvidence:
         finding = the(incomplete_document(ctx))
         total = next(e for e in finding.evidence if e.field is EvidenceField.DOCUMENT_TOTAL)
         assert (total.value, total.currency) == ("twelve", None)
+
+
+def test_currency_mismatch_quotes_total_in_document_currency() -> None:
+    document = doc("a", total="250.00", currency="ILS")
+    extraction = extraction_for(document, total="\u20aa250.00", currency="ILS")
+    excluded = [
+        ExcludedDocument(
+            document_id=document.document_id, reasons=(DocumentExclusion.CURRENCY_MISMATCH,)
+        )
+    ]
+    ctx = make_ctx([], [document], results=[], excluded=excluded, extractions=[extraction])
+    finding = the(incomplete_document(ctx))
+    assert finding.severity is Severity.MEDIUM
+    total = next(e for e in finding.evidence if e.field is EvidenceField.DOCUMENT_TOTAL)
+    assert total.provenance is Provenance.AI_EXTRACTION
+    assert (total.value, total.raw_value, total.currency) == ("250.00", "\u20aa250.00", "ILS")
+    assert (total.quote, total.page, total.model) == ("\u20aa250.00", 1, "fake")
+    currency = next(e for e in finding.evidence if e.field is EvidenceField.DOCUMENT_CURRENCY)
+    assert currency.value == "ILS"
+    assert evidence_of(finding, EvidenceField.AMOUNT_DIFFERENCE) == []
+    assert all("250.00" not in v for v in finding.params.values())
+    assert {e.currency for e in finding.evidence if e.currency} == {"ILS"}
