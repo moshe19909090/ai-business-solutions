@@ -124,12 +124,30 @@ _LEGAL_SUFFIXES: Final = frozenset(
     }
 )
 
+# The Hebrew abbreviation of "new shekel" (shin, quote mark, het), with an ASCII quote, a
+# gershayim, a typographic quote or none.
+_SHEKEL_ABBREVIATION: Final = r"\u05e9(?:\"|\u05f4|\u201d)?\u05d7"
+# Letters that may not touch a label, so a label inside a word ("USDX", Hebrew words) is not one.
+_NOT_LETTER_BEFORE: Final = r"(?<![A-Z\u05d0-\u05ea])"
+_NOT_LETTER_AFTER: Final = r"(?![A-Z\u05d0-\u05ea])"
+
 # An explicit marker of a supported account currency on an amount ("USD 12.40", "US$12.40",
-# "12.40 USD", "\u20aa45.90", "45.90 NIS"). Stripped before parsing. Other currencies' labels
-# are not, so those amounts stay invalid; their label is still recorded as currency evidence.
-_AMOUNT_MARKER: Final = re.compile(
-    r"^(?:USD|US\$|ILS|NIS|\u20aa)\s*|\s*(?:USD|ILS|NIS|\u20aa)$", re.ASCII | re.IGNORECASE
+# "12.40 USD", "\u20aa45.90", "-\u20aa45.90", "(\u20aa45.90)", "45.90 NIS", "45.90" followed
+# by the Hebrew abbreviation). Removed before parsing, keeping a leading "-" or "(" and a
+# trailing ")", so the sign reads as it would with "$". Other currencies' labels are not
+# removed, so those amounts stay invalid; their label is still recorded as currency evidence.
+_PREFIX_MARKER: Final = re.compile(
+    rf"^(?P<lead>[-(]?)\s*+(?:USD|US\$|ILS|NIS|\u20aa|{_SHEKEL_ABBREVIATION}){_NOT_LETTER_AFTER}"
+    r"\s*+",
+    re.ASCII | re.IGNORECASE,
 )
+_SUFFIX_MARKER: Final = re.compile(
+    rf"{_NOT_LETTER_BEFORE}\s*+(?:USD|ILS|NIS|\u20aa|{_SHEKEL_ABBREVIATION})\s*+(?P<close>\)?)$",
+    re.ASCII | re.IGNORECASE,
+)
+# A "$" that is not part of a label ("US$", "C$", ...). It names no particular dollar, but it
+# does say the amount is in some dollar currency, so it contradicts a non-dollar currency.
+_BARE_DOLLAR: Final = re.compile(r"(?<![A-Za-z])\$", re.ASCII)
 
 # Currency labels recognized on amounts, whether or not the amount parses. Conservative: only
 # these unambiguous codes and symbols, and only at the very start or end of the amount text,
@@ -156,12 +174,13 @@ _AMOUNT_LABELS: Final = {
     SHEKEL_SIGN: "ILS",
 }
 _LABEL_ALTERNATIVES: Final = (
-    r"USD|US\$|CAD|CA\$|C\$|AUD|AU\$|A\$|MXN|MX\$|EUR|GBP|ILS|NIS|€|£|\u20aa"
+    r"USD|US\$|CAD|CA\$|C\$|AUD|AU\$|A\$|MXN|MX\$|EUR|GBP|ILS|NIS|€|£|\u20aa|"
+    + _SHEKEL_ABBREVIATION
 )
 # Every quantifier is possessive or bounded, so malformed input is scanned in linear time.
 _AMOUNT_LABEL: Final = re.compile(
-    rf"^[-(]?\s*+({_LABEL_ALTERNATIVES})(?![A-Z])"
-    rf"|(?<![A-Z])({_LABEL_ALTERNATIVES})\s*+\)?$",
+    rf"^[-(]?\s*+({_LABEL_ALTERNATIVES}){_NOT_LETTER_AFTER}"
+    rf"|{_NOT_LETTER_BEFORE}({_LABEL_ALTERNATIVES})\s*+\)?$",
     re.ASCII | re.IGNORECASE,
 )
 # Currencies written with a "$" sign, so consistent with a bare "$" in the currency field.
@@ -402,6 +421,7 @@ class _Normalizer:
         self._date_order = date_order
         self._issues: list[NormalizationIssue] = []
         self._amount_currencies: set[str] = set()  # labels seen on amounts, parsed or not
+        self._dollar_sign = False  # a bare "$" seen on an amount
 
     def build(self, document_id: str) -> NormalizedDocument:
         extraction = self._extraction
@@ -485,23 +505,36 @@ class _Normalizer:
                 self._issue(missing)
             return None
         # Currency evidence is recorded before parsing, so a label on an amount that fails to
-        # parse ("C$0.95") still counts. A bare "$" says nothing about which dollar it is.
+        # parse ("C$0.95") still counts. A bare "$" says nothing about which dollar it is, but
+        # it rules out every non-dollar currency.
         self._amount_currencies.update(
-            _AMOUNT_LABELS[(match.group(1) or match.group(2)).upper()]
+            _label_currency(match.group(1) or match.group(2))
             for match in _AMOUNT_LABEL.finditer(text)
         )
+        if _BARE_DOLLAR.search(text):
+            self._dollar_sign = True
+        unlabelled = _SUFFIX_MARKER.sub(r"\g<close>", _PREFIX_MARKER.sub(r"\g<lead>", text))
         try:
-            return parse_amount(_AMOUNT_MARKER.sub("", text))
+            return parse_amount(unlabelled)
         except AmountParseError:
             self._issue(invalid)
             return None
 
     def _currency(self, field: ExtractedField | None) -> str | None:
-        """Resolve the currency from the currency field and the currency labels on amounts.
+        """Resolve the currency from the currency field and the currency marks on amounts.
 
         Must run after the amounts. A missing or "$"-only currency field is resolved only by a
-        single consistent label; any disagreement leaves the currency unset as ambiguous.
+        single consistent label; any disagreement leaves the currency unset as ambiguous. That
+        includes a bare "$" on an amount when the result is not a dollar currency (a dollar
+        receipt whose currency field says shekels is never compared as shekels).
         """
+        currency = self._resolve_currency(field)
+        if currency is not None and self._dollar_sign and currency not in _DOLLAR_CURRENCIES:
+            self._issue(NormalizationIssue.CURRENCY_AMBIGUOUS)
+            return None
+        return currency
+
+    def _resolve_currency(self, field: ExtractedField | None) -> str | None:
         labels = self._amount_currencies
         text = _value(field)
         if text is None:
@@ -541,6 +574,13 @@ class _Normalizer:
             self._issue(NormalizationIssue.DOCUMENT_NUMBER_INVALID)
             return None
         return text
+
+
+def _label_currency(label: str) -> str:
+    """The currency of a label matched by `_AMOUNT_LABEL`."""
+    if label.startswith("\u05e9"):  # the Hebrew abbreviation, however it is quoted
+        return "ILS"
+    return _AMOUNT_LABELS[label.upper()]
 
 
 def _value(field: ExtractedField | None) -> str | None:

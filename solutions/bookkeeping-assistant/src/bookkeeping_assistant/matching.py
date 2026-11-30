@@ -80,16 +80,23 @@ MAX_COMPETING_CANDIDATES: Final = 10
 many transactions contend for the same documents. Nothing is lost: every competing transaction
 has its own ambiguous result listing the contested document among its candidates."""
 
-HEBREW_PREFIX_LETTERS: Final = frozenset("\u05d4\u05d5\u05d1\u05dc\u05de\u05e9\u05db")
-"""Single-letter Hebrew prefixes (he, vav, bet, lamed, mem, shin, kaf) attached to words: "the",
-"and", "in", "to", "from", "that", "as". One is ignored at the start of a word of at least
-`MIN_PREFIXED_TOKEN_LENGTH` letters, so "to-the-example" matches "example"."""
-MIN_PREFIXED_TOKEN_LENGTH: Final = 4
-MIN_FUZZY_TOKEN_LENGTH: Final = 5
-"""Words this long may differ slightly (spelling variants); shorter words must be equal."""
-FUZZY_TOKEN_RATIO: Final = 0.8
-MIN_TRUNCATED_TOKEN_LENGTH: Final = 3
+HEBREW_PREFIX_LETTERS: Final = frozenset("\u05d4\u05d5\u05d1\u05dc")
+"""Single-letter Hebrew prefixes (he, vav, bet, lamed: "the", "and", "in", "to") attached to
+words. Mem, shin and kaf are left out: they start too many names. One prefix letter is ignored
+on one side only, and only on a word of at least `MIN_PREFIXED_WORD_LENGTH` letters, so "to the
+example" (six letters) matches "example", while two short names never collide by dropping a
+first letter from each."""
+MIN_PREFIXED_WORD_LENGTH: Final = 5
+MIN_SPELLING_VARIANT_LENGTH: Final = 5
+"""Hebrew words this long (on both sides) also match when they differ only in the vowel letters
+vav and yod after the first letter, or a final alef written for a final he (full and defective
+spelling: two spellings of "example" with a final alef or he)."""
+MIN_TRUNCATED_WORD_LENGTH: Final = 3
 """A bank description's last word may be cut off; it still matches if at least this long."""
+PARTIAL_NAME_CAP: Final = 0.5
+"""Ceiling on the similarity of non-Latin names when any document word is not found. It is
+below the default `vendor_min_similarity` (0.6), so a shared generic word ("supermarket",
+"restaurant") is never enough. Lowering `vendor_min_similarity` to 0.5 or less opts out."""
 
 
 class DocumentExclusion(StrEnum):
@@ -133,15 +140,16 @@ def vendor_similarity(document_key: str | None, transaction_key: str | None) -> 
     **Keys with any other script** are compared word by word, because a character ratio is
     too lenient for short words with attached prefixes (two different Hebrew shops sharing the
     word for "supermarket" score 0.6 by characters). The score is the share of the document's
-    words (those with letters) found in the transaction key, and it is capped by the same share
-    computed within each script both keys use. So every script both names are written in must
-    agree, and words in a script the bank text lacks count as not found. A document word is
-    found when a transaction word:
-    - is equal to it, ignoring one Hebrew prefix letter (`HEBREW_PREFIX_LETTERS`) on words of at
-      least `MIN_PREFIXED_TOKEN_LENGTH` letters;
-    - or, for words of at least `MIN_FUZZY_TOKEN_LENGTH` characters on both sides, is at least
-      `FUZZY_TOKEN_RATIO` alike (spelling variants);
-    - or is the transaction's last word, at least `MIN_TRUNCATED_TOKEN_LENGTH` letters long, and
+    words (those with letters) found in the transaction key. If any document word is not found,
+    including a word in a script the bank text does not use at all, the score is capped at
+    `PARTIAL_NAME_CAP`: every word of the document's name must be accounted for. Extra words in
+    the bank text (branch, city, card details) do not matter. A document word is found when a
+    transaction word:
+    - is equal to it;
+    - or equals it with one Hebrew prefix letter (`HEBREW_PREFIX_LETTERS`) removed from one of
+      the two words, when that word has at least `MIN_PREFIXED_WORD_LENGTH` letters;
+    - or is a Hebrew spelling variant of it (see `MIN_SPELLING_VARIANT_LENGTH`);
+    - or is the transaction's last word, at least `MIN_TRUNCATED_WORD_LENGTH` letters long, and
       a prefix of it (the bank cut the description off).
 
     Keys whose letters share no script cannot be compared and score 0 (see
@@ -191,42 +199,59 @@ def _word_similarity(document_key: str, transaction_key: str) -> float:
     transaction_words = transaction_key.split()
     document_words = list(dict.fromkeys(document_key.split()))
     lettered = [word for word in document_words if has_letter(word)] or document_words
-    found = {word: _word_found(word, transaction_words) for word in lettered}
-    share = sum(found.values()) / len(lettered)
-    for script in _key_scripts(document_key) & _key_scripts(transaction_key):
-        group = [word for word in lettered if script in _key_scripts(word)]
-        share = min(share, sum(found[word] for word in group) / len(group))
-    return share
+    found = sum(_word_found(word, transaction_words) for word in lettered)
+    share = found / len(lettered)
+    return share if found == len(lettered) else min(share, PARTIAL_NAME_CAP)
 
 
 def _word_found(document_word: str, transaction_words: list[str]) -> bool:
-    document_forms = _word_forms(document_word)
-    for transaction_word in transaction_words:
-        transaction_forms = _word_forms(transaction_word)
-        if document_forms & transaction_forms:
-            return True
-        if any(_fuzzy_equal(a, b) for a in document_forms for b in transaction_forms):
-            return True
+    if any(_words_equal(document_word, word) for word in transaction_words):
+        return True
     last = transaction_words[-1]
     return (
-        len(last) >= MIN_TRUNCATED_TOKEN_LENGTH
+        len(last) >= MIN_TRUNCATED_WORD_LENGTH
         and has_letter(last)
         and len(document_word) > len(last)
         and document_word.startswith(last)
     )
 
 
-def _word_forms(word: str) -> frozenset[str]:
-    """The word, plus the word without one Hebrew prefix letter when it is long enough."""
-    if len(word) >= MIN_PREFIXED_TOKEN_LENGTH and word[0] in HEBREW_PREFIX_LETTERS:
-        return frozenset({word, word[1:]})
-    return frozenset({word})
+def _words_equal(document_word: str, transaction_word: str) -> bool:
+    if document_word == transaction_word:
+        return True
+    if _without_prefix(document_word) == transaction_word:
+        return True
+    if document_word == _without_prefix(transaction_word):
+        return True
+    return _spelling_variants(document_word, transaction_word)
 
 
-def _fuzzy_equal(a: str, b: str) -> bool:
-    if min(len(a), len(b)) < MIN_FUZZY_TOKEN_LENGTH or not (has_letter(a) and has_letter(b)):
+def _without_prefix(word: str) -> str | None:
+    """The word without its first letter if that is a Hebrew prefix letter on a long word."""
+    if len(word) >= MIN_PREFIXED_WORD_LENGTH and word[0] in HEBREW_PREFIX_LETTERS:
+        return word[1:]
+    return None
+
+
+_HEBREW_VOWEL_LETTERS: Final = frozenset("\u05d5\u05d9")  # vav, yod
+_HEBREW_ALEF, _HEBREW_HE = "\u05d0", "\u05d4"
+
+
+def _spelling_variants(a: str, b: str) -> bool:
+    if min(len(a), len(b)) < MIN_SPELLING_VARIANT_LENGTH:
         return False
-    return SequenceMatcher(None, a, b, autojunk=False).ratio() >= FUZZY_TOKEN_RATIO
+    if _key_scripts(a) != {Script.HEBREW} or _key_scripts(b) != {Script.HEBREW}:
+        return False
+    return _spelling_skeleton(a) == _spelling_skeleton(b)
+
+
+def _spelling_skeleton(word: str) -> str:
+    """Drop vav and yod after the first letter and read a final alef as he."""
+    rest = "".join(char for char in word[1:] if char not in _HEBREW_VOWEL_LETTERS)
+    skeleton = word[0] + rest
+    if skeleton.endswith(_HEBREW_ALEF):
+        skeleton = skeleton[:-1] + _HEBREW_HE
+    return skeleton
 
 
 # ----------------------------------------------------------------------------- matching

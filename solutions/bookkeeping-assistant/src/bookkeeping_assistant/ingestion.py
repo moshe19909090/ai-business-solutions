@@ -356,6 +356,19 @@ def _decode_utf16(data: bytes, *, has_bom: bool) -> str:
         raise _file_error("the file is not valid UTF-16") from exc
 
 
+def _looks_like_utf8(data: bytes) -> bool:
+    """Non-ASCII bytes that all decode as UTF-8. Hebrew windows-1255 text practically never
+    does (its letters are single bytes 0xE0-0xFA, which UTF-8 only allows as lead bytes), so
+    reading such a file as windows-1255 would silently produce mojibake."""
+    if data.isascii():
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def _decode_windows_1255(data: bytes, *, has_utf16_bom: bool) -> str:
     # A byte-order mark contradicts the declared single-byte code page: report it rather than
     # silently overriding a deliberate declaration.
@@ -366,6 +379,11 @@ def _decode_windows_1255(data: bytes, *, has_utf16_bom: bool) -> str:
         )
     if b"\x00" in data:
         raise _file_error("the file contains NUL bytes, which windows-1255 text never has")
+    if _looks_like_utf8(data):
+        raise _file_error(
+            "the file looks like UTF-8 (its non-ASCII bytes are valid UTF-8), but windows-1255"
+            " was declared; declare utf-8"
+        )
     try:
         return data.decode("cp1255")
     except UnicodeDecodeError as exc:

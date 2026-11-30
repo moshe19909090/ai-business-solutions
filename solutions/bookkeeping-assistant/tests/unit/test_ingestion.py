@@ -1013,3 +1013,36 @@ def test_hebrew_column_names_are_not_aliases() -> None:
     issues = csv_issues("תאריך,תיאור,סכום\n2026-03-02,A,-1.00\n")
 
     assert issue_keys(issues) == [(1, "date"), (1, "description"), (1, "amount")]
+
+
+def test_utf8_file_declared_windows_1255_is_rejected_not_garbled() -> None:
+    issues = csv_issues(HEBREW_CSV.encode("utf-8"), encoding=CsvEncoding.WINDOWS_1255)
+
+    assert len(issues) == 1
+    assert "looks like UTF-8" in issues[0].message
+    assert "declare utf-8" in issues[0].message
+
+
+def test_ascii_only_file_declared_windows_1255_is_read() -> None:
+    parsed = parse_transactions_csv(
+        csv_bytes(HEADER + "2026-03-02,COFFEE,-12.40\n"), encoding=CsvEncoding.WINDOWS_1255
+    )
+
+    assert parsed.transactions[0].description == "COFFEE"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'סופר דוגמה בע"מ',
+        "קפה תל אביב",
+        "מאפיית הדוגמה",
+        "אבגדהוזחטיכלמנסעפצקרשת ךםןףץ",
+    ],
+)
+def test_real_windows_1255_hebrew_is_not_mistaken_for_utf8(text: str) -> None:
+    data = (HEADER + f'2026-03-02,"{text.replace(chr(34), chr(34) * 2)}",-1.00\n').encode("cp1255")
+
+    parsed = parse_transactions_csv(data, encoding=CsvEncoding.WINDOWS_1255)
+
+    assert parsed.transactions[0].description == text

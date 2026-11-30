@@ -7,6 +7,7 @@ import pytest
 from bookkeeping_assistant.config import ReviewConfig, ScoreWeights
 from bookkeeping_assistant.matching import (
     MAX_COMPETING_CANDIDATES,
+    PARTIAL_NAME_CAP,
     DocumentExclusion,
     ExcludedDocument,
     MatchingOutcome,
@@ -747,11 +748,23 @@ HARD_NEGATIVES = [
     ("סופר ניסוי", "סופר דוגמה", 0.5),  # 0.600 by characters before the batch
     ("פארם לניסוי", "פארם לדוגמה", 0.5),  # 0.636 by characters; prefix letters ignored
     ("מכולת ניסוי", "סופר דוגמה", 0.0),
-    ("מכולת ניסוי DEAL", "סופר דוגמה Deal", 0.0),  # shared Latin word, different Hebrew
-    ("סופר ניסוי DEAL", "סופר דוגמה DEAL", 0.5),  # every shared script must agree
+    ("מכולת ניסוי DEAL", "סופר דוגמה Deal", 0.333333),  # shared Latin word only
+    ("סופר ניסוי DEAL", "סופר דוגמה DEAL", 0.5),  # every document word must be found
     ("DEAL RENT A CAR", "שופרסל Deal", 0.5),  # Hebrew words the bank text lacks count
+    ("DEAL EXTRA RENT A CAR", "שופרסל Deal Extra", 0.5),  # 2 of 3 words: capped
+    ("סופר דוגמה", "סופר דוגמה Deal", 0.5),  # the document's Latin word is not accounted for
     ("مطعم الياسمين", "مخبز النور", 0.0),  # Arabic: restaurant vs bakery
+    ("مطعم الشام الكبير", "مطعم الشام الصغير", 0.5),  # 2 of 3 words: capped
     ("בית קפא", "בית קפה", 0.5),  # short words must be equal
+    ("בית קפה גרג", "בית קפה לנדוור", 0.5),  # 2 of 3 words: capped
+    ("סופר פארם דוגמה", "סופר פארם ניסוי", 0.5),
+    # A first letter is never dropped from both names, and mem, shin and kaf are not prefixes.
+    ("קפה ברון", "קפה מרון", 0.5),
+    ("מסעדת שרון", "מסעדת רון", 0.5),
+    ("קפה שגיא", "קפה גיא", 0.5),
+    ("שרון", "ברון", 0.0),
+    ("מירון", "ירון", 0.0),
+    ("ירון", "מירון", 0.0),
 ]
 
 
@@ -777,7 +790,8 @@ def test_different_merchants_are_never_matched_on_exact_amount(
         ("פארם דוגמה", "פארם לדוגמה", 1.0),  # Hebrew prefix letter
         ("סופר דוגמ", "סופר דוגמה", 1.0),  # description cut off by the bank
         ("סופר דוגמא", "סופר דוגמה", 1.0),  # spelling variant of a long word
-        ("סופר דוגמה", "סופר דוגמה Deal", 0.666667),  # Latin part missing from the bank text
+        ("מאפית הדוגמה", "מאפיית הדוגמה", 1.0),  # defective vs full spelling
+        ("הדוגמה", "דוגמה", 1.0),  # prefix letter on the bank side
         ("مطعم الياسمين", "مطعم الياسمين", 1.0),
         ("КАФЕ ПРИМЕР", "Кафе «Пример»", 1.0),
     ],
@@ -859,10 +873,19 @@ def test_unreadable_scripts_survive_matching_without_errors() -> None:
     transactions = [he_txn(name, number=n) for n, name in enumerate(names, start=1)]
     documents = [he_doc(f"d{n}", name) for n, name in enumerate(names, start=1)]
 
-    outcome = match_transactions(transactions, documents, ILS_CONFIG)
+    results = match(transactions, documents, ILS_CONFIG)
 
-    assert len(outcome.results) == len(names)
     assert all(document.vendor_normalized for document in documents)
+    # Each name matches its own document. The others are either not comparable (Han, Kana,
+    # Hangul, Greek) or, for Devanagari vs Thai (both OTHER), a conflict: never assigned.
+    assert {t: (r.status, r.document_id) for t, r in results.items()} == {
+        f"t{n}": (MatchStatus.MATCHED, f"d{n}") for n in range(1, len(names) + 1)
+    }
+    assert all(len(result.candidates) == len(names) for result in results.values())
+
+
+def test_partial_name_cap_is_below_the_default_threshold() -> None:
+    assert CONFIG.vendor_min_similarity > PARTIAL_NAME_CAP
 
 
 @pytest.mark.parametrize(

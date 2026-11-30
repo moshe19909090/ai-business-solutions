@@ -57,6 +57,10 @@ COMPLETE: dict[str, str | None] = {
 }
 
 
+PLAIN_AMOUNTS: dict[str, str | None] = {"total": "12.40", "subtotal": "11.45", "tax": "0.95"}
+"""The base amounts without "$", for tests about the currency field alone."""
+
+
 def ok_result(**values: str | None) -> ExtractionResult:
     """An OK extraction where each key maps to the field's raw value (None = null field)."""
     merged = {**COMPLETE, **values}
@@ -583,7 +587,8 @@ def test_normalize_currency_never_assumes_a_bare_dollar_is_usd(raw: str) -> None
 def test_currency_in_documents(
     raw: str | None, expected: str | None, issues: tuple[NormalizationIssue, ...]
 ) -> None:
-    document = normalize(currency=raw)
+    # Plain amounts: the "$" on the base amounts would itself be currency evidence.
+    document = normalize(currency=raw, **PLAIN_AMOUNTS)
 
     assert document.currency == expected
     assert document.issues == issues
@@ -669,7 +674,7 @@ def test_currency_labels_count_even_when_amounts_fail_to_parse(
     expected: str | None,
     issues: tuple[NormalizationIssue, ...],
 ) -> None:
-    document = normalize(currency=currency, **amounts)
+    document = normalize(**({"currency": currency} | PLAIN_AMOUNTS | amounts))
 
     assert document.currency == expected
     assert document.issues == issues
@@ -709,15 +714,22 @@ def test_conflicting_label_in_suffix_signed_or_accounting_position_stays_unresol
         ("(0.95 C$)", "CAD", (I.TAX_INVALID,)),
         ("-0.95 CAD", "CAD", (I.TAX_INVALID,)),
         ("(€0.95)", "EUR", (I.TAX_INVALID,)),
-        ("-USD 0.95", "USD", (I.TAX_INVALID,)),
-        ("(USD 0.95)", "USD", (I.TAX_INVALID,)),
+        # Supported account currencies' markers are removed keeping the sign, as with "$".
+        ("-USD 0.95", "USD", ()),
+        ("(USD 0.95)", "USD", ()),
+        ("(0.95 USD)", "USD", ()),
+        ("-₪0.95", "ILS", ()),
+        ("(₪0.95)", "ILS", ()),
+        ("(0.95 ₪)", "ILS", ()),
+        ('0.95 ש"ח', "ILS", ()),
+        ("(0.95 ש״ח)", "ILS", ()),
     ],
 )
 def test_currency_labels_recognized_in_every_position(
     tax: str, expected: str, issues: tuple[NormalizationIssue, ...]
 ) -> None:
     # No currency field, so a single label decides the currency on its own.
-    document = normalize(currency=None, tax=tax)
+    document = normalize(**({"currency": None} | PLAIN_AMOUNTS | {"tax": tax}))
 
     assert document.currency == expected
     assert document.issues == issues
@@ -920,8 +932,16 @@ def test_shekel_aliases(raw: str) -> None:
         # Rejected number formats stay rejected; the label is still currency evidence.
         ({"total": "₪1.234,56"}, "ILS", None, (I.TOTAL_INVALID,)),
         ({"total": "₪٤٥"}, "ILS", None, (I.TOTAL_INVALID,)),  # Arabic-Indic digits
-        ({"total": "(₪45.90)"}, "ILS", None, (I.TOTAL_INVALID,)),
-        ({"total": "$45.90", "tax": "₪0.95"}, "ILS", "45.90", ()),
+        ({"total": "(₪45.90)"}, "ILS", "-45.90", (I.TOTAL_NOT_POSITIVE,)),
+        ({"total": "-₪45.90"}, "ILS", "-45.90", (I.TOTAL_NOT_POSITIVE,)),
+        ({"total": "(45.90 ₪)"}, "ILS", "-45.90", (I.TOTAL_NOT_POSITIVE,)),
+        ({"total": "45.90 ש״ח"}, "ILS", "45.90", ()),
+        ({"total": '45.90 ש"ח'}, "ILS", "45.90", ()),
+        ({"total": "45.90ש״ח"}, "ILS", "45.90", ()),
+        ({"total": "45.90 שח"}, "ILS", "45.90", ()),
+        ({"total": "45.90 אש״ח"}, None, None, (I.TOTAL_INVALID, I.CURRENCY_MISSING)),
+        # A bare "$" on one amount contradicts a shekel label on another.
+        ({"total": "$45.90", "tax": "₪0.95"}, None, "45.90", (I.CURRENCY_AMBIGUOUS,)),
         ({"total": "USD 45.90", "tax": "₪0.95"}, None, "45.90", (I.CURRENCY_AMBIGUOUS,)),
     ],
 )
@@ -940,18 +960,42 @@ def test_shekel_amount_labels(
 
 @pytest.mark.parametrize("raw", ["NIS", "nis", "Nis"])
 def test_nis_is_never_returned_as_a_currency_code(raw: str) -> None:
-    assert normalize(currency=raw).currency == "ILS"
+    assert normalize(currency=raw, **PLAIN_AMOUNTS).currency == "ILS"
     assert normalize(currency=None, total=f"{raw} 12.40", tax=None, subtotal=None).currency == (
         "ILS"
     )
 
 
-def test_hebrew_abbreviation_on_an_amount_is_not_a_label() -> None:
-    """Only the shekel sign, ILS and NIS are amount labels; the amount stays invalid."""
-    document = normalize(currency=None, total='12.40 ש"ח', tax=None, subtotal=None)
+@pytest.mark.parametrize(
+    ("currency", "amounts", "expected", "issues"),
+    [
+        # A bare "$" on an amount rules out a non-dollar currency: never silently ignored.
+        ('ש"ח', {"total": "$45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("ILS", {"total": "$45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("EUR", {"tax": "$0.95"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("€", {"total": "($45.90)"}, None, (I.TOTAL_NOT_POSITIVE, I.CURRENCY_AMBIGUOUS)),
+        (None, {"total": "$45.90", "tax": "€0.95"}, None, (I.TAX_INVALID, I.CURRENCY_AMBIGUOUS)),
+        # ... and the other direction: a shekel label against a dollar currency field.
+        ("USD", {"total": "₪45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("$", {"total": "₪45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        # A "$" agrees with every dollar currency, and labels containing "$" are not bare.
+        ("USD", {"total": "$45.90"}, "USD", ()),
+        ("CAD", {"total": "$45.90"}, "CAD", ()),
+        ("ILS", {"total": "US$45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        (None, {"total": "$45.90"}, None, (I.CURRENCY_MISSING,)),
+        ("ILS", {"total": "45.90"}, "ILS", ()),
+    ],
+)
+def test_currency_marks_on_amounts_that_disagree_leave_the_currency_unset(
+    currency: str | None,
+    amounts: dict[str, str],
+    expected: str | None,
+    issues: tuple[NormalizationIssue, ...],
+) -> None:
+    document = normalize(**({"currency": currency} | PLAIN_AMOUNTS | amounts))
 
-    assert (document.total, document.currency) == (None, None)
-    assert document.issues == (I.TOTAL_INVALID, I.CURRENCY_MISSING)
+    assert document.currency == expected
+    assert document.issues == issues
 
 
 @pytest.mark.parametrize(
