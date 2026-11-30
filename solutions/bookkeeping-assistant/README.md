@@ -89,20 +89,33 @@ Support levels:
 - **Arabic, Russian, Chinese and other scripts: preservation only.** Text is preserved end to
   end. There is no claim about match quality.
 
-Not supported yet: transliteration between scripts (vendor names in different scripts are not
-compared), Hebrew CSV column headers, other currencies and currency conversion, decimal-comma
+Document amounts: labels on documents may use `₪`, `ILS`, `NIS` or `ש"ח`. A `$` on an amount
+that conflicts with the stated currency is flagged as `currency_ambiguous`. Vendor keys made
+only of digits are kept.
+
+Known limitations:
+
+- Hebrew and Latin names are not transliterated or matched. Names in different scripts are
+  "not comparable" and are never matched automatically.
+- Partial-name rule: for non-Latin names, a document word missing from the bank text caps the
+  similarity below the match threshold.
+- English (Latin) vendor keys keep the earlier character-ratio behaviour.
+- Arabic, Chinese and Russian text is preserved only.
+- Filenames are still folded to ASCII.
+
+Not supported yet: Hebrew CSV column headers, other currencies and currency conversion, decimal-comma
 number formats, non-English month names, and a right-to-left UI (the report JSON is ready for
 one; see `docs/rtl-ui-requirements.md`). See also `docs/report-contract.md`.
 
 ## Transactions CSV format
 
-Encoded as declared in the regional format (`utf-8` by default, a BOM is fine; `utf-16` or `windows-1255`), with a header row. Column names are case-insensitive; order does not matter.
+Encoded as declared in the regional format (`utf-8` by default, a BOM is fine; `utf-16` or `windows-1255`), with a header row. A UTF-16 BOM is detected automatically. A file declared as `windows-1255` that is really UTF-8 is rejected, not guessed. Column names are case-insensitive; order does not matter.
 
 | Column | Required | Format |
 |---|---|---|
 | `date` | yes | `YYYY-MM-DD`, or `MM/DD/YYYY` / `DD/MM/YYYY` according to the declared date order (`mdy` by default) |
 | `description` | yes | non-empty text |
-| `amount` | yes | US format; negative = money out. `$`, `1,234.56`, and `(12.00)` accepted; U+2212 minus and trailing minus (`45.90-`) are accepted; symbols other than `$` are rejected |
+| `amount` | yes | US format; negative = money out. `$`, `1,234.56`, and `(12.00)` accepted; U+2212 minus and trailing minus (`45.90-`) are accepted; `$` is the only currency symbol accepted in CSV amounts (`₪` and others are rejected) |
 | `transaction_id` | no | 1-64 chars: letters, digits, `. _ : -`. Must be unique. If blank, an ID is derived from the line number |
 
 Extra columns are kept as evidence but otherwise ignored. Limits: 5 MB, 2,000 rows. Documents: PDF, PNG, or JPEG (detected by file signature), up to 25 files of 10 MB each. Byte-identical uploads are processed once and reported as duplicates.

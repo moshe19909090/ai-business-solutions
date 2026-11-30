@@ -61,7 +61,6 @@
     "issue.currency_ambiguous": "The currency symbol is used by several currencies.",
     "issue.currency_invalid": "The currency was not recognized.",
     "issue.currency_missing": "No currency was stated.",
-    "issue.currency_unsupported": "The currency differs from the account currency.",
     "issue.date_ambiguous": "The document date can be read more than one way.",
     "issue.date_invalid": "The document date could not be read as a date.",
     "issue.date_missing": "No document date was found.",
