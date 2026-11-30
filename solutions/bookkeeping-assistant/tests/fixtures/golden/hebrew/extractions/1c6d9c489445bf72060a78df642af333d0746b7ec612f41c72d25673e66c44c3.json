@@ -1,0 +1,31 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Sample Café Co.",
+    "source_text": "Sample Café Co.",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-04-20",
+    "source_text": "2026-04-20",
+    "page": 1
+  },
+  "total": {
+    "value": "12.40",
+    "source_text": "12.40",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": null
+}

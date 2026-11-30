@@ -1,0 +1,31 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Orphan Stationery",
+    "source_text": "Orphan Stationery",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-04-03",
+    "source_text": "2026-04-03",
+    "page": 1
+  },
+  "total": {
+    "value": "14.00",
+    "source_text": "14.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": null
+}

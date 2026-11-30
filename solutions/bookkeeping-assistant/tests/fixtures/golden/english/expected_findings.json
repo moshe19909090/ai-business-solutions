@@ -1,0 +1,176 @@
+[
+  {
+    "type": "amount_mismatch",
+    "message": "amount_mismatch",
+    "severity": "high",
+    "transactions": [
+      "T02"
+    ],
+    "documents": [
+      "D02"
+    ],
+    "hints": []
+  },
+  {
+    "type": "duplicate_document",
+    "message": "duplicate_document_exact",
+    "severity": "high",
+    "transactions": [],
+    "documents": [
+      "D07"
+    ],
+    "hints": []
+  },
+  {
+    "type": "incomplete_document",
+    "message": "incomplete_document",
+    "severity": "high",
+    "transactions": [],
+    "documents": [
+      "D09"
+    ],
+    "hints": []
+  },
+  {
+    "type": "incomplete_document",
+    "message": "incomplete_document",
+    "severity": "high",
+    "transactions": [],
+    "documents": [
+      "D10"
+    ],
+    "hints": []
+  },
+  {
+    "type": "missing_document",
+    "message": "missing_document",
+    "severity": "medium",
+    "transactions": [
+      "T05"
+    ],
+    "documents": [],
+    "hints": []
+  },
+  {
+    "type": "missing_document",
+    "message": "missing_document",
+    "severity": "medium",
+    "transactions": [
+      "T07"
+    ],
+    "documents": [],
+    "hints": []
+  },
+  {
+    "type": "missing_document",
+    "message": "missing_document",
+    "severity": "medium",
+    "transactions": [
+      "T11"
+    ],
+    "documents": [],
+    "hints": []
+  },
+  {
+    "type": "amount_mismatch",
+    "message": "amount_mismatch",
+    "severity": "medium",
+    "transactions": [
+      "T03"
+    ],
+    "documents": [
+      "D03"
+    ],
+    "hints": [
+      "tip_possible"
+    ]
+  },
+  {
+    "type": "amount_mismatch",
+    "message": "amount_mismatch",
+    "severity": "medium",
+    "transactions": [
+      "T04"
+    ],
+    "documents": [
+      "D04"
+    ],
+    "hints": [
+      "lower_bank_amount"
+    ]
+  },
+  {
+    "type": "duplicate_document",
+    "message": "duplicate_document_probable",
+    "severity": "medium",
+    "transactions": [],
+    "documents": [
+      "D08a",
+      "D08b"
+    ],
+    "hints": []
+  },
+  {
+    "type": "ambiguous_match",
+    "message": "ambiguous_match",
+    "severity": "medium",
+    "transactions": [
+      "T09"
+    ],
+    "documents": [
+      "D05",
+      "D06"
+    ],
+    "hints": []
+  },
+  {
+    "type": "incomplete_document",
+    "message": "incomplete_document",
+    "severity": "medium",
+    "transactions": [],
+    "documents": [
+      "D11"
+    ],
+    "hints": []
+  },
+  {
+    "type": "incomplete_document",
+    "message": "incomplete_document",
+    "severity": "low",
+    "transactions": [],
+    "documents": [
+      "D12"
+    ],
+    "hints": []
+  },
+  {
+    "type": "unmatched_document",
+    "message": "unmatched_document",
+    "severity": "info",
+    "transactions": [],
+    "documents": [
+      "D13"
+    ],
+    "hints": []
+  },
+  {
+    "type": "unmatched_document",
+    "message": "unmatched_document",
+    "severity": "info",
+    "transactions": [],
+    "documents": [
+      "D08b"
+    ],
+    "hints": []
+  },
+  {
+    "type": "unmatched_document",
+    "message": "unmatched_document",
+    "severity": "info",
+    "transactions": [],
+    "documents": [
+      "D08a"
+    ],
+    "hints": []
+  }
+]

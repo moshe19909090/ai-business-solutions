@@ -1,0 +1,31 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Euro Cafe",
+    "source_text": "Euro Cafe",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-03-17",
+    "source_text": "2026-03-17",
+    "page": 1
+  },
+  "total": {
+    "value": "19.99",
+    "source_text": "19.99",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "EUR",
+    "source_text": "EUR",
+    "page": 1
+  },
+  "document_number": null
+}

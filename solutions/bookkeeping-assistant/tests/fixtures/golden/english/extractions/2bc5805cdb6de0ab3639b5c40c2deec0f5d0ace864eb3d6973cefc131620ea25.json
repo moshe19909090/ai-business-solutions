@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "invoice",
+    "source_text": "invoice",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Office Supply Depot, Inc.",
+    "source_text": "Office Supply Depot, Inc.",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-02-20",
+    "source_text": "2026-02-20",
+    "page": 1
+  },
+  "total": {
+    "value": "120.00",
+    "source_text": "120.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": {
+    "value": "INV-2201",
+    "source_text": "INV-2201",
+    "page": 1
+  }
+}

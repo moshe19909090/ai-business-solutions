@@ -1,0 +1,31 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "פארם לדוגמה",
+    "source_text": "פארם לדוגמה",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-03-23",
+    "source_text": "2026-03-23",
+    "page": 1
+  },
+  "total": {
+    "value": "27.50",
+    "source_text": "27.50",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": null
+}

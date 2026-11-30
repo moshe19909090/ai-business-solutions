@@ -1,0 +1,755 @@
+# Multilingual acceptance scenarios. Synthetic data only. See README.md in this folder.
+# Invisible characters and NFD strings are written as \uXXXX escapes. Hebrew is literal.
+
+# ---------------------------------------------------------------- ingestion
+
+[[scenario]]
+id = "ML-01"
+title = "UTF-8 Hebrew CSV is kept byte-identical in description and raw"
+layer = "ingestion"
+support_level = "supported"
+status = "pass"
+fix_owner = "none"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n2026-03-03,\"פארם לדוגמה, סניף מרכז\",-41.20\n2026-03-04,מאפיית הדוגמה,-18.40\n"
+outcome = "ok"
+rows = [
+  { date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90", raw_description = "סופר דוגמה" },
+  { date = "2026-03-03", description = "פארם לדוגמה, סניף מרכז", amount = "-41.20", raw_description = "פארם לדוגמה, סניף מרכז" },
+  { date = "2026-03-04", description = "מאפיית הדוגמה", amount = "-18.40", raw_description = "מאפיית הדוגמה" },
+]
+
+[[scenario]]
+id = "ML-02"
+title = "UTF-8 BOM, CRLF line ends and a quoted Hebrew legal form (בע\"מ)"
+layer = "ingestion"
+support_level = "supported"
+status = "pass"
+fix_owner = "none"
+[[scenario.cases]]
+op = "csv"
+codec = "utf-8-sig"
+csv = "date,description,amount\r\n2026-03-02,\"אספקה לדוגמה בע\"\"מ\",-320.00\r\n2026-03-03,מכולת ניסוי,-12.00\r\n"
+outcome = "ok"
+rows = [
+  { date = "2026-03-02", description = "אספקה לדוגמה בע\"מ", amount = "-320.00", raw_description = "אספקה לדוגמה בע\"מ" },
+  { date = "2026-03-03", description = "מכולת ניסוי", amount = "-12.00" },
+]
+
+[[scenario]]
+id = "ML-03"
+title = "RLM (U+200F) in date and amount cells is stripped for parsing; raw keeps it verbatim"
+layer = "ingestion"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n\u200f2026-03-02,סופר דוגמה,\u200f-54.90\n2026-03-03\u200f,פארם לדוגמה,-41.20\u200f\n"
+outcome = "ok"
+rows = [
+  { date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90", raw_date = "\u200f2026-03-02", raw_amount = "\u200f-54.90" },
+  { date = "2026-03-03", description = "פארם לדוגמה", amount = "-41.20", raw_date = "2026-03-03\u200f", raw_amount = "-41.20\u200f" },
+]
+
+[[scenario]]
+id = "ML-04"
+title = "LRM (U+200E) in date and amount cells is stripped for parsing; raw keeps it verbatim"
+layer = "ingestion"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02\u200e,SAMPLE COFFEE,\u200e-12.40\n"
+outcome = "ok"
+rows = [
+  { date = "2026-03-02", description = "SAMPLE COFFEE", amount = "-12.40", raw_date = "2026-03-02\u200e", raw_amount = "\u200e-12.40" },
+]
+
+[[scenario]]
+id = "ML-05"
+title = "U+202E and bidi isolates in a description are neutralized in display; raw is verbatim"
+layer = "ingestion"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02,\u202eסופר דוגמה,-54.90\n2026-03-03,\u2067פארם לדוגמה\u2069,-41.20\n"
+outcome = "ok"
+no_bidi_in_description = true
+rows = [
+  { date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90", raw_description = "\u202eסופר דוגמה" },
+  { date = "2026-03-03", description = "פארם לדוגמה", amount = "-41.20", raw_description = "\u2067פארם לדוגמה\u2069" },
+]
+
+[[scenario]]
+id = "ML-06"
+title = "windows-1255 and UTF-16 CSVs work only when declared; undeclared gives a clear error; UTF-16 BOM is detected"
+layer = "ingestion"
+support_level = "contract"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "csv"
+note = "windows-1255 declared"
+codec = "windows-1255"
+declared = "windows-1255"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n"
+outcome = "ok"
+rows = [{ date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90" }]
+[[scenario.cases]]
+op = "csv"
+note = "windows-1255 undeclared: clear error that suggests declaring it"
+codec = "windows-1255"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n"
+outcome = "error"
+error_message_contains_any = ["windows-1255"]
+[[scenario.cases]]
+op = "csv"
+note = "UTF-16 declared"
+codec = "utf-16"
+declared = "utf-16"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n"
+outcome = "ok"
+rows = [{ date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90" }]
+[[scenario.cases]]
+op = "csv"
+note = "UTF-16 BOM detected even though utf-8 is declared"
+codec = "utf-16"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n"
+outcome = "ok"
+rows = [{ date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90" }]
+
+[[scenario.cases]]
+op = "csv"
+note = "UTF-8 Hebrew declared as windows-1255 must be an error, never mojibake"
+declared = "windows-1255"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n"
+outcome = "error"
+
+[[scenario]]
+id = "ML-07"
+title = "Hebrew column headers are rejected (English column names are required)"
+layer = "ingestion"
+support_level = "contract"
+status = "pass"
+fix_owner = "none"
+[[scenario.cases]]
+op = "csv"
+csv = "תאריך,תיאור,סכום\n2026-03-02,סופר דוגמה,-54.90\n"
+outcome = "error"
+
+[[scenario]]
+id = "ML-08"
+title = "Decimal-comma, shekel-signed and Arabic-Indic CSV amounts are rejected, never reinterpreted"
+layer = "ingestion"
+support_level = "contract"
+status = "pass"
+fix_owner = "none"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,\"1.234,56\"\n"
+outcome = "error"
+error_column = "amount"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-₪45.90\n"
+outcome = "error"
+error_column = "amount"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-٤٥.٩٠\n"
+outcome = "error"
+error_column = "amount"
+
+[[scenario]]
+id = "ML-09"
+title = "U+2212 minus and a trailing minus are accepted as negative amounts"
+layer = "ingestion"
+support_level = "contract"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,\u221245.90\n2026-03-03,SAMPLE COFFEE,45.90-\n"
+outcome = "ok"
+rows = [
+  { date = "2026-03-02", description = "סופר דוגמה", amount = "-45.90", raw_amount = "\u221245.90" },
+  { date = "2026-03-03", description = "SAMPLE COFFEE", amount = "-45.90", raw_amount = "45.90-" },
+]
+
+[[scenario]]
+id = "ML-10"
+title = "CSV numeric dates follow the declared order; impossible dates are rejected"
+layer = "ingestion"
+support_level = "contract"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "csv"
+note = "DMY: 05/03/2026 is 5 March"
+date_order = "dmy"
+csv = "date,description,amount\n05/03/2026,סופר דוגמה,-54.90\n13/03/2026,סופר דוגמה,-10.00\n02.03.2026,סופר דוגמה,-11.00\n"
+outcome = "ok"
+rows = [
+  { date = "2026-03-05", description = "סופר דוגמה", amount = "-54.90" },
+  { date = "2026-03-13", description = "סופר דוגמה", amount = "-10.00" },
+  { date = "2026-03-02", description = "סופר דוגמה", amount = "-11.00" },
+]
+[[scenario.cases]]
+op = "csv"
+note = "MDY: 05/03/2026 is 3 May"
+date_order = "mdy"
+csv = "date,description,amount\n05/03/2026,סופר דוגמה,-54.90\n"
+outcome = "ok"
+rows = [{ date = "2026-05-03", description = "סופר דוגמה", amount = "-54.90" }]
+[[scenario.cases]]
+op = "csv"
+note = "MDY: 13/03/2026 has no month 13"
+date_order = "mdy"
+csv = "date,description,amount\n13/03/2026,סופר דוגמה,-54.90\n"
+outcome = "error"
+error_column = "date"
+error_message_contains_any = ["mdy", "month"]
+[[scenario.cases]]
+op = "csv"
+note = "dotted dates only when day-first is declared"
+date_order = "mdy"
+csv = "date,description,amount\n02.03.2026,סופר דוגמה,-54.90\n"
+outcome = "error"
+error_column = "date"
+
+# ---------------------------------------------------------------- normalization
+
+[[scenario]]
+id = "ML-11"
+title = "A Hebrew vendor gets a non-empty key and no vendor_invalid issue; display text is kept"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "normalize"
+fields = { vendor_name = "סופר דוגמה" }
+vendor = "סופר דוגמה"
+vendor_key_nonempty = true
+issues_exact = []
+
+[[scenario]]
+id = "ML-12"
+title = "Hebrew legal-form spellings (בע\"מ, בע\u05f4מ, בעמ, בע'מ, geresh) give equal keys"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "vendor_keys"
+relation = "equal"
+values = ["אספקה לדוגמה בע\"מ", "אספקה לדוגמה בע\u05f4מ", "אספקה לדוגמה בעמ", "אספקה לדוגמה בע'מ", "אספקה לדוגמה בע\u05f3מ"]
+
+[[scenario]]
+id = "ML-13"
+title = "Maqaf, hyphen and space are equivalent in a Hebrew name key"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "vendor_keys"
+relation = "equal"
+values = ["בית\u05beקפה דוגמה", "בית-קפה דוגמה", "בית קפה דוגמה"]
+
+[[scenario]]
+id = "ML-14"
+title = "Niqqud is ignored in the key but kept in the display vendor"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "vendor_keys"
+relation = "equal"
+values = ["מאפיית הדוגמה", "מַאֲפִיַּית הַדּוּגְמָה"]
+[[scenario.cases]]
+op = "normalize"
+fields = { vendor_name = "מַאֲפִיַּית הַדּוּגְמָה" }
+vendor_is_nfc_of_field = "vendor_name"
+vendor_keeps_niqqud = true
+issues_exact = []
+
+[[scenario]]
+id = "ML-15"
+title = "NFC equals NFD, and Hebrew presentation forms equal the base letters"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "vendor_keys"
+relation = "equal"
+nfd_indexes = [1]
+values = ["קפה Caf\u00e9", "קפה Cafe\u0301"]
+[[scenario.cases]]
+op = "vendor_keys"
+relation = "equal"
+values = ["\ufb2aופר דוגמה", "שׁופר דוגמה"]
+
+[[scenario]]
+id = "ML-16"
+title = "Shekel spellings in the currency field normalize to ILS (NIS is never a code)"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "₪" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "NIS" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "ש\"ח" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "ש\u05f4ח" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "שקל" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "שח" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "ILS" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+
+[[scenario]]
+id = "ML-17"
+title = "A shekel-signed total (₪45.90) parses and sets the currency to ILS"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "normalize"
+fields = { total = "₪45.90" }
+null_fields = ["currency"]
+total = "45.90"
+currency = "ILS"
+issues_exclude = ["total_invalid", "currency_missing", "currency_invalid"]
+[[scenario.cases]]
+op = "normalize"
+fields = { total = "₪1,234.56" }
+null_fields = ["currency"]
+total = "1234.56"
+currency = "ILS"
+issues_exclude = ["total_invalid", "currency_missing"]
+
+[[scenario]]
+id = "ML-18"
+title = "Hebrew text with no currency leaves the currency unknown (never inferred as ILS)"
+layer = "normalization"
+support_level = "supported"
+status = "pass"
+fix_owner = "none"
+[[scenario.cases]]
+op = "normalize"
+fields = { vendor_name = "סופר דוגמה", total = "54.90" }
+null_fields = ["currency"]
+total = "54.90"
+currency = ""
+issues_include = ["currency_missing"]
+
+[[scenario]]
+id = "ML-19"
+title = "Document totals with decimal commas or Arabic-Indic digits are rejected"
+layer = "normalization"
+support_level = "contract"
+status = "pass"
+fix_owner = "none"
+[[scenario.cases]]
+op = "normalize"
+fields = { total = "₪1.234,56" }
+null_fields = ["currency"]
+total = ""
+issues_include = ["total_invalid"]
+[[scenario.cases]]
+op = "normalize"
+fields = { total = "٤٥.٩٠" }
+total = ""
+issues_include = ["total_invalid"]
+
+[[scenario]]
+id = "ML-20"
+title = "Numeric document dates follow the declared order and flag date_ambiguous"
+layer = "normalization"
+support_level = "contract"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "normalize"
+date_order = "dmy"
+fields = { document_date = "05/03/2026" }
+document_date = "2026-03-05"
+issues_include = ["date_ambiguous"]
+[[scenario.cases]]
+op = "normalize"
+date_order = "mdy"
+fields = { document_date = "05/03/2026" }
+document_date = "2026-05-03"
+issues_include = ["date_ambiguous"]
+[[scenario.cases]]
+op = "normalize"
+date_order = "mdy"
+fields = { document_date = "13/03/2026" }
+document_date = ""
+issues_include = ["date_invalid"]
+[[scenario.cases]]
+op = "normalize"
+date_order = "dmy"
+fields = { document_date = "13/03/2026" }
+document_date = "2026-03-13"
+issues_exclude = ["date_ambiguous", "date_invalid"]
+[[scenario.cases]]
+op = "normalize"
+date_order = "dmy"
+fields = { document_date = "2026-03-05" }
+document_date = "2026-03-05"
+issues_exclude = ["date_ambiguous", "date_invalid"]
+[[scenario.cases]]
+op = "normalize"
+date_order = "dmy"
+fields = { document_date = "5 במרץ 2026" }
+document_date = ""
+issues_include = ["date_invalid"]
+
+[[scenario]]
+id = "ML-21"
+title = "Hebrew document types: חשבונית מס is an invoice, קבלה is a receipt"
+layer = "normalization"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "normalize"
+fields = { document_type = "חשבונית מס" }
+document_type = "invoice"
+issues_exclude = ["document_type_unrecognized"]
+[[scenario.cases]]
+op = "normalize"
+fields = { document_type = "קבלה" }
+document_type = "receipt"
+issues_exclude = ["document_type_unrecognized"]
+
+# ---------------------------------------------------------------- matching
+
+[[scenario]]
+id = "ML-22"
+title = "Hebrew bank line and Hebrew receipt of the same merchant match (exact and about 2% apart)"
+layer = "matching"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status = "matched", document = "d1" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מאפיית הדוגמה", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "מאפיית הדוגמה", date = "2026-03-02", total = "53.80" }]
+expect = [{ txn = "t1", status = "matched", document = "d1" }]
+
+[[scenario]]
+id = "ML-23"
+title = "Different Hebrew merchants with the same amount are never MATCHED (hard negatives)"
+layer = "matching"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר ניסוי", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "פארם לניסוי", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "פארם לדוגמה", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מכולת ניסוי", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "קפה ברון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "קפה מרון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מסעדת שרון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "מסעדת רון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "קפה שגיא", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "קפה גיא", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "שרון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "ברון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מירון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "ירון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "בית קפה גרג", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "בית קפה לנדוור", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר פארם דוגמה", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "סופר פארם ניסוי", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+
+[[scenario]]
+id = "ML-24"
+title = "Transliteration (SUPER DUGMA vs סופר דוגמה) is not auto-matched; names are not comparable"
+layer = "matching"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "SUPER DUGMA", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status = "unmatched" }]
+candidate_assumptions = [{ txn = "t1", document = "d1", include = ["vendor_not_comparable"] }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "SUPER DUGMA", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status = "unmatched" }]
+candidate_assumptions = [{ txn = "t1", document = "d1", include = ["vendor_not_comparable"] }]
+
+[[scenario]]
+id = "ML-25"
+title = "Mixed-script names: same merchant matches; a different Hebrew merchant sharing DEAL does not"
+layer = "matching"
+support_level = "supported"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר דוגמה DEAL", amount = "-45.00" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה Deal", date = "2026-03-02", total = "45.00" }]
+expect = [{ txn = "t1", status = "matched", document = "d1" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מכולת ניסוי DEAL", amount = "-45.00" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה Deal", date = "2026-03-02", total = "45.00" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "DEAL EXTRA RENT A CAR", amount = "-45.00" }]
+documents = [{ label = "d1", vendor = "שופרסל Deal Extra", date = "2026-03-02", total = "45.00" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+
+[[scenario]]
+id = "ML-26"
+title = "An ILS document on a USD account is excluded (currency_mismatch), never converted"
+layer = "matching"
+support_level = "contract"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "פארם לדוגמה", amount = "-250.00" }]
+documents = [{ label = "d1", vendor = "פארם לדוגמה", date = "2026-03-02", total = "250.00", currency = "ש\"ח" }]
+expect = [{ txn = "t1", status = "unmatched" }]
+excluded = [{ document = "d1", reasons = ["currency_mismatch"] }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "SAMPLE COFFEE", amount = "-250.00" }]
+documents = [{ label = "d1", vendor = "SAMPLE COFFEE", date = "2026-03-02", total = "250.00", currency = "NIS" }]
+expect = [{ txn = "t1", status = "unmatched" }]
+excluded = [{ document = "d1", reasons = ["currency_mismatch"] }]
+
+[[scenario]]
+id = "ML-26b"
+title = "ILS account with an ILS document matches; a USD document is excluded on an ILS account"
+layer = "matching"
+support_level = "contract"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "match"
+config = { account_currency = "ILS", missing_document_threshold = "250.00", high_severity_delta = "200.00" }
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר דוגמה", amount = "-250.00" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "250.00", currency = "ILS" }]
+expect = [{ txn = "t1", status = "matched", document = "d1" }]
+candidate_assumptions = [{ txn = "t1", document = "d1", exclude = ["currency_unconfirmed"] }]
+[[scenario.cases]]
+op = "match"
+config = { account_currency = "ILS", missing_document_threshold = "250.00", high_severity_delta = "200.00" }
+transactions = [{ id = "t1", date = "2026-03-02", description = "SAMPLE COFFEE", amount = "-250.00" }]
+documents = [{ label = "d1", vendor = "SAMPLE COFFEE", date = "2026-03-02", total = "250.00", currency = "USD" }]
+expect = [{ txn = "t1", status = "unmatched" }]
+excluded = [{ document = "d1", reasons = ["currency_mismatch"] }]
+
+[[scenario]]
+id = "ML-27"
+title = "English behaviour is unchanged"
+layer = "matching"
+support_level = "contract"
+status = "pass"
+fix_owner = "none"
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "SQ *SAMPLE COFFEE #0412", amount = "-12.40" }]
+documents = [{ label = "d1", vendor = "Sample Coffee Co.", date = "2026-03-02", total = "12.40" }]
+expect = [{ txn = "t1", status = "matched", document = "d1" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "WALMART", amount = "-30.00" }]
+documents = [{ label = "d1", vendor = "Target", date = "2026-03-02", total = "30.00" }]
+expect = [{ txn = "t1", status = "unmatched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "SAMPLE COFFEE", amount = "-12.40" }]
+documents = [{ label = "d1", vendor = "Sample Coffee", date = "2026-03-02", total = "12.40" }]
+null_fields = ["currency"]
+expect = [{ txn = "t1", status = "matched", document = "d1" }]
+candidate_assumptions = [{ txn = "t1", document = "d1", include = ["currency_unconfirmed"] }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "SAMPLE COFFEE", amount = "-12.40" }]
+documents = [{ label = "d1", vendor = "Sample Coffee", date = "2026-03-02", total = "12.40", currency = "EUR" }]
+expect = [{ txn = "t1", status = "unmatched" }]
+excluded = [{ document = "d1", reasons = ["currency_mismatch"] }]
+
+[[scenario]]
+id = "ML-28"
+title = "Arabic, Russian and Chinese text survives; different Arabic merchants are never MATCHED"
+layer = "matching"
+support_level = "preservation_only"
+status = "known_gap"
+fix_owner = "B"
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "مخبز التجربة", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "سوبر ماركت المثال", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "مطعم الشام الكبير", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "مطعم الشام الصغير", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "csv"
+csv = "date,description,amount\n2026-03-02,مخبز التجربة,-15.00\n2026-03-03,Магазин Пример,-9.00\n2026-03-04,示例商店,-7.50\n"
+outcome = "ok"
+rows = [
+  { date = "2026-03-02", description = "مخبز التجربة", amount = "-15.00", raw_description = "مخبز التجربة" },
+  { date = "2026-03-03", description = "Магазин Пример", amount = "-9.00", raw_description = "Магазин Пример" },
+  { date = "2026-03-04", description = "示例商店", amount = "-7.50", raw_description = "示例商店" },
+]
+[[scenario.cases]]
+op = "normalize"
+fields = { vendor_name = "مخبز التجربة" }
+vendor = "مخبز التجربة"
+vendor_key_nonempty = true
+issues_exclude = ["vendor_invalid"]
+[[scenario.cases]]
+op = "normalize"
+fields = { vendor_name = "Магазин Пример" }
+vendor = "Магазин Пример"
+vendor_key_nonempty = true
+issues_exclude = ["vendor_invalid"]
+[[scenario.cases]]
+op = "normalize"
+fields = { vendor_name = "示例商店" }
+vendor = "示例商店"
+vendor_key_nonempty = true
+issues_exclude = ["vendor_invalid"]
+[[scenario.cases]]
+op = "normalize"
+note = "ZWNJ is needed to display Persian and Arabic-script text correctly, so it is kept"
+fields = { vendor_name = "مخبز\u200cالتجربة" }
+vendor = "مخبز\u200cالتجربة"
+
+# ---------------------------------------------------------------- report
+
+[[scenario]]
+id = "ML-29"
+title = "Report: a Hebrew vendor is not INCOMPLETE; an ILS document on a USD account gives INCOMPLETE plus MISSING"
+layer = "report"
+support_level = "contract"
+status = "pending_phase5"
+fix_owner = "A"
+[[scenario.cases]]
+op = "report"
+note = "a clean Hebrew receipt produces no findings"
+csv = "date,description,amount,transaction_id\n2026-03-02,סופר דוגמה,-54.90,T1\n"
+documents = [{ label = "D1", vendor = "סופר דוגמה", date = "2026-03-02", total = "54.90" }]
+expect_findings = []
+[[scenario.cases]]
+op = "report"
+note = "ILS document on a USD account"
+csv = "date,description,amount,transaction_id\n2026-03-02,פארם לדוגמה,-250.00,T1\n"
+documents = [{ label = "D1", vendor = "פארם לדוגמה", date = "2026-03-02", total = "₪250.00", currency = "ש\"ח" }]
+expect_findings = [
+  { type = "missing_document", severity = "medium", transactions = ["T1"], documents = [], hints = [] },
+  { type = "incomplete_document", severity = "medium", transactions = [], documents = ["D1"], hints = [] },
+]
+evidence_contains = ["₪250.00"]
+
+[[scenario]]
+id = "ML-30"
+title = "Report: Hebrew is byte-identical in JSON, free text never reaches params/title/explanation, ambiguous date is a hint"
+layer = "report"
+support_level = "contract"
+status = "pending_phase5"
+fix_owner = "A"
+[[scenario.cases]]
+op = "report"
+note = "JSON keeps Hebrew unescaped and free text stays out of the narrative"
+csv = "date,description,amount,transaction_id\n2026-03-02,פארם לדוגמה,-250.00,T1\n"
+documents = [{ label = "D1", vendor = "פארם לדוגמה", date = "2026-03-02", total = "₪250.00", currency = "ש\"ח" }]
+json_contains = ["פארם לדוגמה", "₪250.00"]
+hygiene_strings = ["פארם לדוגמה", "₪250.00"]
+[[scenario.cases]]
+op = "report"
+note = "05/03-style ambiguity is a hint, not a separate finding"
+csv = "date,description,amount,transaction_id\n2026-07-06,פארם לדוגמה,-61.50,T1\n"
+documents = [{ label = "D1", vendor = "פארם לדוגמה", date = "07/06/2026", total = "60.00" }]
+expect_findings = [
+  { type = "amount_mismatch", severity = "medium", transactions = ["T1"], documents = ["D1"], hints = ["tip_possible", "date_ambiguous"] },
+]

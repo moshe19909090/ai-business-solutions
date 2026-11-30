@@ -1,0 +1,31 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "פארם לדוגמה",
+    "source_text": "פארם לדוגמה",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-05-18",
+    "source_text": "2026-05-18",
+    "page": 1
+  },
+  "total": {
+    "value": "₪250.00",
+    "source_text": "₪250.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "ש\"ח",
+    "source_text": "ש\"ח",
+    "page": 1
+  },
+  "document_number": null
+}
