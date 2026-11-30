@@ -123,6 +123,13 @@ csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n"
 outcome = "ok"
 rows = [{ date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90" }]
 
+[[scenario.cases]]
+op = "csv"
+note = "UTF-8 Hebrew declared as windows-1255 must be an error, never mojibake"
+declared = "windows-1255"
+csv = "date,description,amount\n2026-03-02,סופר דוגמה,-54.90\n"
+outcome = "error"
+
 [[scenario]]
 id = "ML-07"
 title = "Hebrew column headers are rejected (English column names are required)"
@@ -495,6 +502,42 @@ transactions = [{ id = "t1", date = "2026-03-02", description = "מכולת ני
 documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "54.90" }]
 expect = [{ txn = "t1", status_not = "matched" }]
 
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "קפה ברון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "קפה מרון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מסעדת שרון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "מסעדת רון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "קפה שגיא", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "קפה גיא", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "שרון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "ברון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "מירון", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "ירון", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "בית קפה גרג", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "בית קפה לנדוור", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "סופר פארם דוגמה", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "סופר פארם ניסוי", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+
 [[scenario]]
 id = "ML-24"
 title = "Transliteration (SUPER DUGMA vs סופר דוגמה) is not auto-matched; names are not comparable"
@@ -531,6 +574,12 @@ expect = [{ txn = "t1", status = "matched", document = "d1" }]
 op = "match"
 transactions = [{ id = "t1", date = "2026-03-02", description = "מכולת ניסוי DEAL", amount = "-45.00" }]
 documents = [{ label = "d1", vendor = "סופר דוגמה Deal", date = "2026-03-02", total = "45.00" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "DEAL EXTRA RENT A CAR", amount = "-45.00" }]
+documents = [{ label = "d1", vendor = "שופרסל Deal Extra", date = "2026-03-02", total = "45.00" }]
 expect = [{ txn = "t1", status_not = "matched" }]
 
 [[scenario]]
@@ -617,6 +666,11 @@ fix_owner = "B"
 op = "match"
 transactions = [{ id = "t1", date = "2026-03-02", description = "مخبز التجربة", amount = "-54.90" }]
 documents = [{ label = "d1", vendor = "سوبر ماركت المثال", date = "2026-03-02", total = "54.90" }]
+expect = [{ txn = "t1", status_not = "matched" }]
+[[scenario.cases]]
+op = "match"
+transactions = [{ id = "t1", date = "2026-03-02", description = "مطعم الشام الكبير", amount = "-54.90" }]
+documents = [{ label = "d1", vendor = "مطعم الشام الصغير", date = "2026-03-02", total = "54.90" }]
 expect = [{ txn = "t1", status_not = "matched" }]
 [[scenario.cases]]
 op = "csv"
