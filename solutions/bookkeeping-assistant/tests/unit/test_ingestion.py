@@ -1,4 +1,5 @@
 import hashlib
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -158,7 +159,9 @@ def test_multiline_quoted_field_reports_starting_line() -> None:
 
     parsed = parse_transactions_csv(csv_bytes(text))
 
-    assert parsed.transactions[0].description == "LINE ONE\nLINE TWO"
+    # The description is display-normalized (the newline becomes a space); raw is verbatim.
+    assert parsed.transactions[0].description == "LINE ONE LINE TWO"
+    assert parsed.transactions[0].raw["description"] == "LINE ONE\nLINE TWO"
     assert [t.row_number for t in parsed.transactions] == [2, 4]
 
 
@@ -783,13 +786,263 @@ def test_syntax_error_after_cap_respects_the_limit() -> None:
     assert "stopped reporting" in issues[-1].message
 
 
+# ========================================================================= CSV: date order
+
+
 @pytest.mark.parametrize(
-    "kwargs",
-    [{"date_order": DateOrder.DMY}, {"encoding": CsvEncoding.WINDOWS_1255}],
+    ("value", "expected"),
+    [
+        ("05/03/2026", date(2026, 3, 5)),
+        ("5/3/2026", date(2026, 3, 5)),
+        ("05.03.2026", date(2026, 3, 5)),
+        ("13/03/2026", date(2026, 3, 13)),
+        ("31.12.2026", date(2026, 12, 31)),
+        ("2026-03-05", date(2026, 3, 5)),  # ISO is never reordered
+    ],
 )
-def test_parse_transactions_csv_rejects_unimplemented_regional_formats(
-    kwargs: dict[str, Any],
+def test_parse_csv_date_day_first(value: str, expected: date) -> None:
+    assert parse_csv_date(value, DateOrder.DMY) == expected
+
+
+def test_parse_csv_date_defaults_to_month_first() -> None:
+    assert parse_csv_date("05/03/2026") == date(2026, 5, 3)
+    assert parse_csv_date("05/03/2026", DateOrder.MDY) == date(2026, 5, 3)
+
+
+@pytest.mark.parametrize(
+    ("value", "order", "message"),
+    [
+        ("13/03/2026", DateOrder.MDY, "when read as MM/DD/YYYY (declared month-first order)"),
+        ("03/13/2026", DateOrder.DMY, "when read as DD/MM/YYYY (declared day-first order)"),
+        ("30.02.2026", DateOrder.DMY, "declared day-first order"),
+        ("05.03.2026", DateOrder.MDY, "expected YYYY-MM-DD or MM/DD/YYYY"),
+        ("5/3/26", DateOrder.DMY, "expected YYYY-MM-DD, DD/MM/YYYY or DD.MM.YYYY"),
+        ("2026.03.05", DateOrder.DMY, "expected YYYY-MM-DD"),
+    ],
+)
+def test_parse_csv_date_rejects_in_declared_order(
+    value: str, order: DateOrder, message: str
 ) -> None:
-    """Contract stub: only mdy + utf-8 are implemented until the i18n batch lands."""
-    with pytest.raises(NotImplementedError):
-        parse_transactions_csv(b"date,description,amount\n2026-03-02,X,-1.00\n", **kwargs)
+    with pytest.raises(ValueError, match=re.escape(message)):
+        parse_csv_date(value, order)
+
+
+def test_csv_dates_are_read_in_the_declared_order() -> None:
+    data = csv_bytes(HEADER + "05/03/2026,A,-1.00\n13.03.2026,B,-2.00\n")
+
+    parsed = parse_transactions_csv(data, date_order=DateOrder.DMY)
+
+    assert [t.posted_date for t in parsed.transactions] == [date(2026, 3, 5), date(2026, 3, 13)]
+
+
+def test_csv_impossible_date_names_the_declared_order() -> None:
+    issues = csv_issues(HEADER + "13/03/2026,A,-1.00\n")  # month-first by default
+
+    assert issue_keys(issues) == [(2, "date")]
+    assert "declared month-first order" in issues[0].message
+    assert "13/03/2026" not in issues[0].message
+
+
+# ============================================================================= CSV: encodings
+
+HEBREW_CSV = HEADER + "2026-03-02,קָפֶה תל־אביב,-45.90\n" + '2026-03-03,"מאפייה בע""מ",-12.00\n'
+
+
+def hebrew_rows(parsed: Any) -> list[tuple[str, str]]:
+    return [(t.description, str(t.amount)) for t in parsed.transactions]
+
+
+EXPECTED_HEBREW = [("קָפֶה תל־אביב", "-45.90"), ('מאפייה בע"מ', "-12.00")]
+
+
+def test_utf8_hebrew_is_kept_code_point_for_code_point() -> None:
+    parsed = parse_transactions_csv(HEBREW_CSV.encode("utf-8"))
+
+    assert hebrew_rows(parsed) == EXPECTED_HEBREW
+    assert parsed.transactions[0].raw["description"] == "קָפֶה תל־אביב"
+
+
+@pytest.mark.parametrize("codec", ["utf-16", "utf-16-le", "utf-16-be"])
+def test_utf16_with_bom_is_read_when_declared(codec: str) -> None:
+    bom = {"utf-16-le": b"\xff\xfe", "utf-16-be": b"\xfe\xff"}.get(codec, b"")
+    data = bom + HEBREW_CSV.encode(codec)
+
+    parsed = parse_transactions_csv(data, encoding=CsvEncoding.UTF16)
+
+    assert hebrew_rows(parsed) == EXPECTED_HEBREW
+    assert parsed.sha256 == hashlib.sha256(data).hexdigest()  # hash of the original bytes
+
+
+def test_utf16_bom_is_honoured_even_when_utf8_is_declared() -> None:
+    parsed = parse_transactions_csv(HEBREW_CSV.encode("utf-16"))  # utf-8 is the default
+
+    assert hebrew_rows(parsed) == EXPECTED_HEBREW
+
+
+def test_utf16_without_bom_is_rejected_with_a_clear_message() -> None:
+    data = HEBREW_CSV.encode("utf-16-le")
+
+    declared = csv_issues(data, encoding=CsvEncoding.UTF16)
+    undeclared = csv_issues(data)
+
+    assert "must start with a byte-order mark" in declared[0].message
+    assert "UTF-16 without a byte-order mark" in undeclared[0].message
+    assert "binary" not in undeclared[0].message
+
+
+def test_windows_1255_is_read_only_when_declared() -> None:
+    data = HEBREW_CSV.replace("קָפֶה", "קפה").encode("cp1255")
+
+    parsed = parse_transactions_csv(data, encoding=CsvEncoding.WINDOWS_1255)
+    issues = csv_issues(data)  # declared utf-8: never guessed
+
+    assert hebrew_rows(parsed) == [("קפה תל־אביב", "-45.90"), ('מאפייה בע"מ', "-12.00")]
+    assert len(issues) == 1
+    assert "must be UTF-8" in issues[0].message
+    assert "windows-1255" in issues[0].message
+
+
+def test_windows_1255_keeps_niqqud() -> None:
+    data = HEBREW_CSV.encode("cp1255")  # cp1255 encodes Hebrew points too
+
+    parsed = parse_transactions_csv(data, encoding=CsvEncoding.WINDOWS_1255)
+
+    assert hebrew_rows(parsed) == EXPECTED_HEBREW
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"\xef\xbb\xbf" + HEADER.encode(), "byte-order mark but windows-1255 was declared"),
+        (HEADER.encode("utf-16"), "byte-order mark but windows-1255 was declared"),
+        (HEADER.encode() + b"2026-03-02,A\x00,-1.00\n", "NUL bytes"),
+        (HEADER.encode() + b"2026-03-02,\xff,-1.00\n", "not valid windows-1255"),
+    ],
+)
+def test_windows_1255_file_errors(data: bytes, message: str) -> None:
+    issues = csv_issues(data, encoding=CsvEncoding.WINDOWS_1255)
+
+    assert any(message in issue.message for issue in issues)
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"\xef\xbb\xbf" + HEADER.encode(), "must start with a byte-order mark"),
+        (b"\xff\xfe" + b"\x00\xd8" + "x".encode("utf-16-le"), "not valid UTF-16"),
+        ((HEADER + "2026-03-02,A\x00,-1.00\n").encode("utf-16"), "NUL characters"),
+        (b"\xff\xfe" + "\n".encode("utf-16-le"), "the file is empty"),
+    ],
+)
+def test_utf16_file_errors(data: bytes, message: str) -> None:
+    issues = csv_issues(data, encoding=CsvEncoding.UTF16)
+
+    assert any(message in issue.message for issue in issues)
+
+
+# ===================================================================== CSV: bidi and minus
+
+RLM, LRM, RLO, PDF_ = "\u200f", "\u200e", "\u202e", "\u202c"
+
+
+def test_bidi_marks_in_date_and_amount_cells_are_ignored_but_kept_in_raw() -> None:
+    row = f"{RLM}2026-03-02{LRM},{RLM}סופר דוגמה{LRM},{LRM}-45.90{RLM}\n"
+
+    (transaction,) = parse_transactions_csv(csv_bytes(HEADER + row)).transactions
+
+    assert (transaction.posted_date, str(transaction.amount)) == (date(2026, 3, 2), "-45.90")
+    assert transaction.description == "סופר דוגמה"
+    assert dict(transaction.raw) == {
+        "date": f"{RLM}2026-03-02{LRM}",
+        "description": f"{RLM}סופר דוגמה{LRM}",
+        "amount": f"{LRM}-45.90{RLM}",
+    }
+
+
+def test_bidi_override_never_reaches_the_description() -> None:
+    spoofed = f"INVOICE {RLO}fdp.exe{PDF_}"
+
+    (transaction,) = parse_transactions_csv(
+        csv_bytes(HEADER + f"2026-03-02,{spoofed},-1.00\n")
+    ).transactions
+
+    assert transaction.description == "INVOICE fdp.exe"
+    assert RLO not in transaction.description
+    assert transaction.raw["description"] == spoofed
+
+
+def test_description_of_only_invisible_characters_is_empty() -> None:
+    issues = csv_issues(HEADER + f"2026-03-02,{RLM}\u200b,-1.00\n")
+
+    assert issue_keys(issues) == [(2, "description")]
+
+
+def test_description_is_nfc_and_keeps_zero_width_joiners() -> None:
+    description = "Cafe\u0301 מי\u200cשום"
+
+    (transaction,) = parse_transactions_csv(
+        csv_bytes(HEADER + f"2026-03-02,{description},-1.00\n")
+    ).transactions
+
+    assert transaction.description == "Café מי\u200cשום"
+
+
+@pytest.mark.parametrize(
+    ("amount", "expected"),
+    [("−45.90", "-45.90"), ("45.90-", "-45.90"), ('"1,234.56-"', "-1234.56")],
+)
+def test_unicode_and_trailing_minus_amounts(amount: str, expected: str) -> None:
+    (transaction,) = parse_transactions_csv(
+        csv_bytes(HEADER + f"2026-03-02,A,{amount}\n")
+    ).transactions
+
+    assert str(transaction.amount) == expected
+
+
+@pytest.mark.parametrize(
+    "amount", ["₪45.90", "-₪45.90", "45.90 ₪", "ILS 45.90", "NIS 45.90", '"1.234,56"', "٤٥"]
+)
+def test_csv_amounts_never_carry_a_currency_other_than_formatting_dollar(amount: str) -> None:
+    """CSV amounts are in the account currency; currency labels are not accepted there."""
+    issues = csv_issues(HEADER + f"2026-03-02,A,{amount}\n")
+
+    assert issue_keys(issues) == [(2, "amount")]
+
+
+def test_hebrew_column_names_are_not_aliases() -> None:
+    issues = csv_issues("תאריך,תיאור,סכום\n2026-03-02,A,-1.00\n")
+
+    assert issue_keys(issues) == [(1, "date"), (1, "description"), (1, "amount")]
+
+
+def test_utf8_file_declared_windows_1255_is_rejected_not_garbled() -> None:
+    issues = csv_issues(HEBREW_CSV.encode("utf-8"), encoding=CsvEncoding.WINDOWS_1255)
+
+    assert len(issues) == 1
+    assert "looks like UTF-8" in issues[0].message
+    assert "declare utf-8" in issues[0].message
+
+
+def test_ascii_only_file_declared_windows_1255_is_read() -> None:
+    parsed = parse_transactions_csv(
+        csv_bytes(HEADER + "2026-03-02,COFFEE,-12.40\n"), encoding=CsvEncoding.WINDOWS_1255
+    )
+
+    assert parsed.transactions[0].description == "COFFEE"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'סופר דוגמה בע"מ',
+        "קפה תל אביב",
+        "מאפיית הדוגמה",
+        "אבגדהוזחטיכלמנסעפצקרשת ךםןףץ",
+    ],
+)
+def test_real_windows_1255_hebrew_is_not_mistaken_for_utf8(text: str) -> None:
+    data = (HEADER + f'2026-03-02,"{text.replace(chr(34), chr(34) * 2)}",-1.00\n').encode("cp1255")
+
+    parsed = parse_transactions_csv(data, encoding=CsvEncoding.WINDOWS_1255)
+
+    assert parsed.transactions[0].description == text

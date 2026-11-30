@@ -7,11 +7,13 @@ import pytest
 from bookkeeping_assistant.config import ReviewConfig, ScoreWeights
 from bookkeeping_assistant.matching import (
     MAX_COMPETING_CANDIDATES,
+    PARTIAL_NAME_CAP,
     DocumentExclusion,
     ExcludedDocument,
     MatchingOutcome,
     match_transactions,
     vendor_similarity,
+    vendors_comparable,
 )
 from bookkeeping_assistant.models import (
     AmbiguityReason,
@@ -24,6 +26,7 @@ from bookkeeping_assistant.models import (
     NormalizedDocument,
 )
 from bookkeeping_assistant.normalization import normalize_vendor
+from bookkeeping_assistant.profiles import AccountProfile
 
 CONFIG = ReviewConfig()
 DAY = date(2026, 3, 10)
@@ -687,3 +690,284 @@ def test_empty_inputs() -> None:
     assert match([txn(1)], []) == {
         "t1": MatchResult(transaction_id="t1", status=MatchStatus.UNMATCHED)
     }
+
+
+# ============================================================================= account currency
+
+ILS_CONFIG = ReviewConfig(
+    account=AccountProfile(currency="ILS"),
+    missing_document_threshold=Decimal("250.00"),
+    high_severity_delta=Decimal("150.00"),
+)
+
+
+def test_ils_account_matches_ils_documents_and_excludes_usd_ones() -> None:
+    documents = [doc("d1", currency="ILS"), doc("d2", currency="USD")]
+
+    outcome = match_transactions([txn(1)], documents, ILS_CONFIG)
+
+    (result,) = outcome.results
+    assert (result.status, result.document_id) == (MatchStatus.MATCHED, "d1")
+    assert result.candidates[0].assumptions == ()
+    assert outcome.excluded_documents == (
+        ExcludedDocument(document_id="d2", reasons=(DocumentExclusion.CURRENCY_MISMATCH,)),
+    )
+
+
+def test_usd_account_excludes_ils_documents_without_conversion() -> None:
+    outcome = match_transactions([txn(1)], [doc("d1", currency="ILS")], CONFIG)
+
+    assert outcome.excluded_documents == (
+        ExcludedDocument(document_id="d1", reasons=(DocumentExclusion.CURRENCY_MISMATCH,)),
+    )
+    assert outcome.results[0] == MatchResult(transaction_id="t1", status=MatchStatus.UNMATCHED)
+
+
+def test_unknown_currency_on_an_ils_account_is_compared_as_unconfirmed() -> None:
+    document = doc("d1", currency=None, issues=(NormalizationIssue.CURRENCY_MISSING,))
+
+    result = match([txn(1)], [document], ILS_CONFIG)["t1"]
+
+    assert result.status is MatchStatus.MATCHED
+    assert result.candidates[0].assumptions == (MatchAssumption.CURRENCY_UNCONFIRMED,)
+
+
+# ============================================================================= multilingual vendors
+
+
+def he_txn(description: str, amount: str = "-50.00", number: int = 1) -> BankTransaction:
+    return txn(number, amount, description)
+
+
+def he_doc(name: str, vendor: str, total: str = "50.00", on: date = DAY) -> NormalizedDocument:
+    return doc(name, total, vendor, on, currency="ILS")
+
+
+HARD_NEGATIVES = [
+    # (bank description, document vendor, vendor similarity)
+    ("סופר ניסוי", "סופר דוגמה", 0.5),  # 0.600 by characters before the batch
+    ("פארם לניסוי", "פארם לדוגמה", 0.5),  # 0.636 by characters; prefix letters ignored
+    ("מכולת ניסוי", "סופר דוגמה", 0.0),
+    ("מכולת ניסוי DEAL", "סופר דוגמה Deal", 0.333333),  # shared Latin word only
+    ("סופר ניסוי DEAL", "סופר דוגמה DEAL", 0.5),  # every document word must be found
+    ("DEAL RENT A CAR", "שופרסל Deal", 0.5),  # Hebrew words the bank text lacks count
+    ("DEAL EXTRA RENT A CAR", "שופרסל Deal Extra", 0.5),  # 2 of 3 words: capped
+    ("סופר דוגמה", "סופר דוגמה Deal", 0.5),  # the document's Latin word is not accounted for
+    ("مطعم الياسمين", "مخبز النور", 0.0),  # Arabic: restaurant vs bakery
+    ("مطعم الشام الكبير", "مطعم الشام الصغير", 0.5),  # 2 of 3 words: capped
+    ("בית קפא", "בית קפה", 0.5),  # short words must be equal
+    ("בית קפה גרג", "בית קפה לנדוור", 0.5),  # 2 of 3 words: capped
+    ("סופר פארם דוגמה", "סופר פארם ניסוי", 0.5),
+    # A first letter is never dropped from both names, and mem, shin and kaf are not prefixes.
+    ("קפה ברון", "קפה מרון", 0.5),
+    ("מסעדת שרון", "מסעדת רון", 0.5),
+    ("קפה שגיא", "קפה גיא", 0.5),
+    ("שרון", "ברון", 0.0),
+    ("מירון", "ירון", 0.0),
+    ("ירון", "מירון", 0.0),
+]
+
+
+@pytest.mark.parametrize(("description", "vendor", "similarity"), HARD_NEGATIVES)
+def test_different_merchants_are_never_matched_on_exact_amount(
+    description: str, vendor: str, similarity: float
+) -> None:
+    result = match([he_txn(description)], [he_doc("d1", vendor)], ILS_CONFIG)["t1"]
+
+    assert result.status is not MatchStatus.MATCHED
+    (candidate,) = result.candidates  # exact amount, same day: kept as review evidence
+    assert candidate.breakdown.vendor_similarity == similarity
+    assert similarity < ILS_CONFIG.vendor_min_similarity
+
+
+@pytest.mark.parametrize(
+    ("description", "vendor", "similarity"),
+    [
+        ("סופר דוגמה סניף 12", "סופר דוגמה", 1.0),  # bank noise after the name
+        ("סופר דוגמה DEAL", "סופר דוגמה Deal", 1.0),
+        ("\u200fקפה תל־אביב\u200e", "קָפֶה תל-אביב", 1.0),  # bidi marks, maqaf, niqqud
+        ('מאפיית הדוגמה בע"מ', "מאפיית הדוגמה בע״מ", 1.0),  # legal form, any quote mark
+        ("פארם דוגמה", "פארם לדוגמה", 1.0),  # Hebrew prefix letter
+        ("סופר דוגמ", "סופר דוגמה", 1.0),  # description cut off by the bank
+        ("סופר דוגמא", "סופר דוגמה", 1.0),  # spelling variant of a long word
+        ("מאפית הדוגמה", "מאפיית הדוגמה", 1.0),  # defective vs full spelling
+        ("הדוגמה", "דוגמה", 1.0),  # prefix letter on the bank side
+        ("مطعم الياسمين", "مطعم الياسمين", 1.0),
+        ("КАФЕ ПРИМЕР", "Кафе «Пример»", 1.0),
+    ],
+)
+@pytest.mark.parametrize("amount", ["-50.00", "-51.00"])  # exact, and 2% above the total
+def test_same_merchant_in_any_script_matches(
+    description: str, vendor: str, similarity: float, amount: str
+) -> None:
+    result = match([he_txn(description, amount)], [he_doc("d1", vendor)], ILS_CONFIG)["t1"]
+
+    assert (result.status, result.document_id) == (MatchStatus.MATCHED, "d1")
+    candidate = result.candidates[0]
+    assert candidate.breakdown.vendor_similarity == similarity
+    assert candidate.assumptions == ()
+
+
+def test_transliteration_is_not_comparable_and_never_auto_matched() -> None:
+    result = match([he_txn("SUPER DUGMA")], [he_doc("d1", "סופר דוגמה")], ILS_CONFIG)["t1"]
+
+    assert result.status is MatchStatus.UNMATCHED
+    (candidate,) = result.candidates
+    assert candidate.assumptions == (MatchAssumption.VENDOR_NOT_COMPARABLE,)
+    assert candidate.breakdown.vendor_similarity == 0.0
+    assert candidate.breakdown.amount_component == 0.5
+
+
+def test_not_comparable_with_a_close_amount_is_not_a_candidate() -> None:
+    result = match([he_txn("SUPER DUGMA", "-51.00")], [he_doc("d1", "סופר דוגמה")], ILS_CONFIG)
+
+    assert result["t1"] == MatchResult(transaction_id="t1", status=MatchStatus.UNMATCHED)
+
+
+def test_not_comparable_candidates_in_a_near_tie_are_ambiguous_not_matched() -> None:
+    """Not a conflict: the two Hebrew receipts tie for the Latin bank line."""
+    documents = [he_doc("d1", "סופר דוגמה"), he_doc("d2", "מכולת ניסוי")]
+
+    result = match([he_txn("SUPER DUGMA")], documents, ILS_CONFIG)["t1"]
+
+    assert result.status is MatchStatus.AMBIGUOUS
+    assert result.ambiguity_reasons == (AmbiguityReason.MULTIPLE_DOCUMENTS,)
+    assert result.tied_document_ids == ("d1", "d2")
+    assert all(c.assumptions == (MatchAssumption.VENDOR_NOT_COMPARABLE,) for c in result.candidates)
+
+
+def test_comparable_same_merchant_beats_a_not_comparable_line() -> None:
+    transactions = [he_txn("SUPER DUGMA", number=1), he_txn("סופר דוגמה", number=2)]
+
+    results = match(transactions, [he_doc("d1", "סופר דוגמה")], ILS_CONFIG)
+
+    assert (results["t2"].status, results["t2"].document_id) == (MatchStatus.MATCHED, "d1")
+    assert results["t1"].status is MatchStatus.UNMATCHED
+    assert [c.document_id for c in results["t1"].candidates] == ["d1"]
+
+
+def test_safety_floor_holds_the_document_back_from_clearly_weaker_transactions() -> None:
+    """The not-comparable pair (0.7) is clearly best, so it is resolved first. It is not
+    assigned, and its document is not handed to the weaker close-amount line (0.59)."""
+    transactions = [
+        he_txn("SUPER DUGMA", number=1),
+        txn(2, "-51.00", "סופר דוגמה", DAY + timedelta(days=4)),
+    ]
+
+    results = match(transactions, [he_doc("d1", "סופר דוגמה")], ILS_CONFIG)
+
+    assert scores(results["t1"]) == {"d1": 0.7}
+    assert scores(results["t2"]) == {"d1": 0.59}
+    assert results["t1"].status is results["t2"].status is MatchStatus.UNMATCHED
+
+
+def test_digit_only_names_stay_comparable_with_any_script() -> None:
+    result = match([he_txn("סופר 76")], [he_doc("d1", "76")], ILS_CONFIG)["t1"]
+
+    assert (result.status, result.document_id) == (MatchStatus.MATCHED, "d1")
+    assert result.candidates[0].assumptions == ()
+
+
+def test_unreadable_scripts_survive_matching_without_errors() -> None:
+    names = ["咖啡店", "カフェ", "카페", "Καφέ", "कैफ़े", "ร้านกาแฟ"]
+    transactions = [he_txn(name, number=n) for n, name in enumerate(names, start=1)]
+    documents = [he_doc(f"d{n}", name) for n, name in enumerate(names, start=1)]
+
+    results = match(transactions, documents, ILS_CONFIG)
+
+    assert all(document.vendor_normalized for document in documents)
+    # Each name matches its own document. The others are either not comparable (Han, Kana,
+    # Hangul, Greek) or, for Devanagari vs Thai (both OTHER), a conflict: never assigned.
+    assert {t: (r.status, r.document_id) for t, r in results.items()} == {
+        f"t{n}": (MatchStatus.MATCHED, f"d{n}") for n in range(1, len(names) + 1)
+    }
+    assert all(len(result.candidates) == len(names) for result in results.values())
+
+
+def test_partial_name_cap_is_below_the_default_threshold() -> None:
+    assert CONFIG.vendor_min_similarity > PARTIAL_NAME_CAP
+
+
+@pytest.mark.parametrize(
+    ("document_key", "transaction_key", "expected"),
+    [
+        ("סופר דוגמה", "SUPER DUGMA", False),
+        ("סופר דוגמה DEAL", "DEAL", True),
+        ("76", "SUPER DUGMA", True),  # digits compare with anything
+        (None, "SUPER DUGMA", True),  # unknown, not incomparable
+        ("", "סופר", True),
+        ("مطعم", "סופר", False),
+    ],
+)
+def test_vendors_comparable(document_key: str | None, transaction_key: str, expected: bool) -> None:
+    assert vendors_comparable(document_key, transaction_key) is expected
+
+
+def test_latin_names_keep_the_original_similarity_measure() -> None:
+    """English outcomes are unchanged by the per-script rule. The character ratio's known
+    weakness on short words remains for Latin names (documented limitation)."""
+    assert vendor_similarity("SUPER DUGMA", "SUPER NISUY") == 0.636364
+    assert vendor_similarity("SAMPLE COFFEE", "SAMPLE COFFE") == 0.96
+
+
+# ============================================================================= tied documents
+
+
+def ambiguity_scenarios() -> list[tuple[list[BankTransaction], list[NormalizedDocument]]]:
+    """The inputs of the ambiguity tests above, in one place."""
+    return [
+        ([txn(1)], [doc("d1"), doc("d2")]),
+        ([txn(1), txn(2)], [doc("d1")]),
+        ([txn(1), txn(2, posted=DAY + timedelta(days=4))], [doc("d1"), doc("d2")]),
+        ([txn(1), txn(2, posted=DAY - timedelta(days=1))], [doc("d1"), doc("d2", on=days(1))]),
+        (
+            [txn(1), txn(2, posted=DAY + timedelta(days=1))],
+            [doc("d1"), doc("d2", on=DAY + timedelta(days=1))],
+        ),
+        ([txn(n) for n in range(1, 31)], [doc("d1"), doc("d2")]),
+        (
+            [txn(1)],
+            [doc("d1"), doc("d2", currency=None, issues=(NormalizationIssue.CURRENCY_MISSING,))],
+        ),
+        scenario(),
+    ]
+
+
+def test_every_ambiguous_result_lists_its_tied_documents() -> None:
+    ambiguous = 0
+    for transactions, documents in ambiguity_scenarios():
+        for result in match_transactions(transactions, documents, CONFIG).results:
+            if result.status is not MatchStatus.AMBIGUOUS:
+                assert result.tied_document_ids == ()
+                continue
+            ambiguous += 1
+            tied = result.tied_document_ids
+            assert tied
+            assert list(tied) == sorted(set(tied))
+            assert set(tied) <= {c.document_id for c in result.candidates}
+            if AmbiguityReason.MULTIPLE_DOCUMENTS in result.ambiguity_reasons:
+                assert len(tied) >= 2
+    assert ambiguous >= 40
+
+
+def test_tied_documents_are_the_transactions_own_near_ties() -> None:
+    """t1 is torn between d1 and d2; t2 is tied with t1 only for d2."""
+    transactions = [txn(1), txn(2, posted=DAY - timedelta(days=1))]
+    documents = [doc("d1"), doc("d2", on=days(1))]
+
+    results = match(transactions, documents)
+
+    assert results["t1"].tied_document_ids == ("d1", "d2")
+    assert results["t2"].tied_document_ids == ("d2",)
+    assert [c.document_id for c in results["t2"].candidates] == ["d2", "d1"]
+
+
+def test_tied_documents_exclude_candidates_that_are_not_near() -> None:
+    """d3 is a candidate of t1 but clearly weaker, so it is not part of the tie."""
+    documents = [doc("d1"), doc("d2"), doc("d3", on=days(4))]
+
+    result = match([txn(1)], documents)["t1"]
+
+    assert result.status is MatchStatus.AMBIGUOUS
+    assert result.tied_document_ids == ("d1", "d2")
+    assert {c.document_id for c in result.candidates} == {"d1", "d2", "d3"}

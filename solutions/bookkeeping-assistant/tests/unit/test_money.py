@@ -315,3 +315,45 @@ def test_amount_text_length_boundary() -> None:
 
 def test_amount_length_limit_ignores_surrounding_whitespace() -> None:
     assert parse_amount(" " * 1_000 + "$1,234.56" + "\t" * 1_000) == Decimal("1234.56")
+
+
+# ----------------------------------------------------------------------------- minus signs
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("−12.00", "-12.00"),  # Unicode minus sign
+        ("−$1,234.56", "-1234.56"),
+        ("$−12.00", "-12.00"),
+        ("45.90-", "-45.90"),  # bank-style trailing minus
+        ("1,234.56-", "-1234.56"),
+        ("$45.90-", "-45.90"),
+        ("12.5-", "-12.50"),
+        (".50-", "-0.50"),
+        ("0.00-", "0.00"),
+    ],
+)
+def test_parse_amount_accepts_unicode_and_trailing_minus(raw: str, expected: str) -> None:
+    assert str(parse_amount(raw)) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "12-",  # a trailing minus needs decimals, so a stray dash is not a sign
+        "-45.90-",
+        "−45.90-",
+        "(45.90)-",
+        "(45.90-)",
+        "45.90 -",
+        "45.90--",
+        "45.90+",
+        "−−12.00",
+        "–" + "12.00",  # en dash is not a minus sign
+        "₪45.90",  # amounts carry no currency; labels are handled by the caller
+    ],
+)
+def test_parse_amount_rejects_malformed_minus_signs(raw: str) -> None:
+    with pytest.raises(AmountParseError):
+        parse_amount(raw)

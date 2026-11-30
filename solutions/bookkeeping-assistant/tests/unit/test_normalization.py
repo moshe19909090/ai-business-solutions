@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -44,7 +45,9 @@ FIELDS = (
 COMPLETE: dict[str, str | None] = {
     "document_type": "receipt",
     "vendor_name": "SQ *Sample Coffee Co.",
-    "document_date": "03/02/2026",
+    # ISO, so the base document has no issues. "03/02/2026" is now date_ambiguous (it is also
+    # 2 March read day-first); numeric dates are covered by the date tests below.
+    "document_date": "2026-03-02",
     "total": "$12.40",
     "subtotal": "$11.45",
     "tax": "$0.95",
@@ -52,6 +55,10 @@ COMPLETE: dict[str, str | None] = {
     "currency": "USD",
     "document_number": "R-1001",
 }
+
+
+PLAIN_AMOUNTS: dict[str, str | None] = {"total": "12.40", "subtotal": "11.45", "tax": "0.95"}
+"""The base amounts without "$", for tests about the currency field alone."""
 
 
 def ok_result(**values: str | None) -> ExtractionResult:
@@ -103,9 +110,9 @@ def test_normalization_is_deterministic() -> None:
 
 
 def test_normalized_document_serializes_issue_codes() -> None:
-    payload = normalize(total=None, currency="EUR").model_dump(mode="json")
+    payload = normalize(total=None, currency="Pesos").model_dump(mode="json")
 
-    assert payload["issues"] == ["total_missing", "currency_unsupported"]
+    assert payload["issues"] == ["total_missing", "currency_invalid"]
     assert payload["total"] is None
 
 
@@ -153,7 +160,7 @@ def test_all_null_fields() -> None:
     )
 
 
-@pytest.mark.parametrize("blank", ["", "   ", "\n\t", "​", "\x00"])
+@pytest.mark.parametrize("blank", ["", "   ", "\n\t", "\u200b", "\x00"])
 def test_blank_values_count_as_missing(blank: str) -> None:
     document = normalize(vendor_name=blank, total=blank)
 
@@ -271,17 +278,14 @@ def test_tip_is_parsed() -> None:
     ("raw", "expected"),
     [
         ("2026-03-02", date(2026, 3, 2)),
-        ("03/02/2026", date(2026, 3, 2)),
-        ("3/2/2026", date(2026, 3, 2)),
-        ("03/02/2026 08:14 AM", date(2026, 3, 2)),
-        ("03/02/2026 8:14PM", date(2026, 3, 2)),
+        ("03/13/2026", date(2026, 3, 13)),  # 13 cannot be a month: only one reading
+        ("12/31/2026 08:14 AM", date(2026, 12, 31)),
+        ("03/03/2026", date(2026, 3, 3)),  # equal day and month read the same both ways
         ("2026-03-02T08:14:55", date(2026, 3, 2)),
         ("2026-03-02 08:14", date(2026, 3, 2)),
         ("2026-03-02T00:00:00", date(2026, 3, 2)),
         ("2026-03-02T23:59:59", date(2026, 3, 2)),
         ("2026-03-02t08:14:55", date(2026, 3, 2)),
-        ("03/02/2026 12:59 AM", date(2026, 3, 2)),
-        ("03/02/2026 1:00 p.m.", date(2026, 3, 2)),
         ("Mar 2, 2026, 8:14 PM", date(2026, 3, 2)),
         ("Mar 2, 2026", date(2026, 3, 2)),
         ("March 2 2026", date(2026, 3, 2)),
@@ -299,7 +303,32 @@ def test_parse_document_date_unambiguous(raw: str, expected: date) -> None:
 
 
 @pytest.mark.parametrize(
-    ("raw", "expected"), [("3/2/26", date(2026, 3, 2)), ("12/31/99", date(2099, 12, 31))]
+    ("raw", "expected"),
+    [
+        ("03/02/2026", date(2026, 3, 2)),
+        ("3/2/2026", date(2026, 3, 2)),
+        ("03/02/2026 08:14 AM", date(2026, 3, 2)),
+        ("03/02/2026 8:14PM", date(2026, 3, 2)),
+        ("03/02/2026 12:59 AM", date(2026, 3, 2)),
+        ("03/02/2026 1:00 p.m.", date(2026, 3, 2)),
+    ],
+)
+def test_parse_document_date_numeric_with_two_readings_is_ambiguous(
+    raw: str, expected: date
+) -> None:
+    """Read month-first (the default declared order), but 2 March is also a real date."""
+    parsed = parse_document_date(raw)
+
+    assert (parsed.value, parsed.ambiguous) == (expected, True)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("3/2/26", date(2026, 3, 2)),
+        ("12/31/99", date(2099, 12, 31)),
+        ("3/3/26", date(2026, 3, 3)),  # a two-digit year is ambiguous even with equal parts
+    ],
 )
 def test_parse_document_date_two_digit_year_is_ambiguous(raw: str, expected: date) -> None:
     parsed = parse_document_date(raw)
@@ -311,7 +340,7 @@ def test_parse_document_date_two_digit_year_is_ambiguous(raw: str, expected: dat
     "raw",
     [
         "",
-        "13/04/2026",  # day-first numeric dates are not supported
+        "13/04/2026",  # impossible month-first, and month-first is the default order
         "2026-02-30",
         "Feb 30, 2026",
         "Foo 2, 2026",
@@ -409,7 +438,8 @@ def test_date_issues_in_documents() -> None:
         ("CO", "CO"),  # a suffix is never stripped down to nothing
         ("  multiple   spaces  ", "MULTIPLE SPACES"),
         ("***", ""),
-        ("領収書", ""),
+        # Every script is kept (G1). Before the multilingual batch this folded to "".
+        ("領収書", "領収書"),
     ],
 )
 def test_normalize_vendor(raw: str, expected: str) -> None:
@@ -491,7 +521,7 @@ def test_vendor_without_meaningful_characters_is_flagged() -> None:
 
 
 def test_vendor_display_text_is_cleaned_of_invisible_characters() -> None:
-    document = normalize(vendor_name="Sample‮ Coffee​\n\tCo.")
+    document = normalize(vendor_name="Sample\u202e Coffee\u200b\n\tCo.")
 
     assert document.vendor == "Sample Coffee Co."
     assert document.vendor_normalized == "SAMPLE COFFEE"
@@ -543,11 +573,13 @@ def test_normalize_currency_never_assumes_a_bare_dollar_is_usd(raw: str) -> None
         ("US$", "USD", ()),
         ("$", None, (I.CURRENCY_AMBIGUOUS,)),
         ("dollars", None, (I.CURRENCY_AMBIGUOUS,)),
-        ("CAD", "CAD", (I.CURRENCY_UNSUPPORTED,)),
-        ("C$", "CAD", (I.CURRENCY_UNSUPPORTED,)),
-        ("AUD", "AUD", (I.CURRENCY_UNSUPPORTED,)),
-        ("A$", "AUD", (I.CURRENCY_UNSUPPORTED,)),
-        ("EUR", "EUR", (I.CURRENCY_UNSUPPORTED,)),
+        # Normalization records the currency only; matching compares it with the account's.
+        ("CAD", "CAD", ()),
+        ("C$", "CAD", ()),
+        ("AUD", "AUD", ()),
+        ("A$", "AUD", ()),
+        ("EUR", "EUR", ()),
+        ("ILS", "ILS", ()),
         ("Pesos", None, (I.CURRENCY_INVALID,)),
         (None, None, (I.CURRENCY_MISSING,)),
     ],
@@ -555,7 +587,8 @@ def test_normalize_currency_never_assumes_a_bare_dollar_is_usd(raw: str) -> None
 def test_currency_in_documents(
     raw: str | None, expected: str | None, issues: tuple[NormalizationIssue, ...]
 ) -> None:
-    document = normalize(currency=raw)
+    # Plain amounts: the "$" on the base amounts would itself be currency evidence.
+    document = normalize(currency=raw, **PLAIN_AMOUNTS)
 
     assert document.currency == expected
     assert document.issues == issues
@@ -624,11 +657,11 @@ def test_conflicting_currency_labels_on_unparseable_amounts_stay_unresolved() ->
             (I.TAX_INVALID, I.CURRENCY_AMBIGUOUS),
         ),
         # A dollar-sign currency label resolves a bare "$"; a non-dollar label contradicts it.
-        ("$", {"total": "C$12.40"}, "CAD", (I.TOTAL_INVALID, I.CURRENCY_UNSUPPORTED)),
+        ("$", {"total": "C$12.40"}, "CAD", (I.TOTAL_INVALID,)),
         ("$", {"total": "€12.40"}, None, (I.TOTAL_INVALID, I.CURRENCY_AMBIGUOUS)),
         # An agreeing label on an unparseable amount is consistent evidence.
-        ("EUR", {"total": "€18,50"}, "EUR", (I.TOTAL_INVALID, I.CURRENCY_UNSUPPORTED)),
-        (None, {"total": "€18,50"}, "EUR", (I.TOTAL_INVALID, I.CURRENCY_UNSUPPORTED)),
+        ("EUR", {"total": "€18,50"}, "EUR", (I.TOTAL_INVALID,)),
+        (None, {"total": "€18,50"}, "EUR", (I.TOTAL_INVALID,)),
         # Only known labels at the start or end of an amount count; other text is not evidence.
         ("$", {"total": "USDX 12.40"}, None, (I.TOTAL_INVALID, I.CURRENCY_AMBIGUOUS)),
         ("$", {"total": "12.40 TAX"}, None, (I.TOTAL_INVALID, I.CURRENCY_AMBIGUOUS)),
@@ -641,7 +674,7 @@ def test_currency_labels_count_even_when_amounts_fail_to_parse(
     expected: str | None,
     issues: tuple[NormalizationIssue, ...],
 ) -> None:
-    document = normalize(currency=currency, **amounts)
+    document = normalize(**({"currency": currency} | PLAIN_AMOUNTS | amounts))
 
     assert document.currency == expected
     assert document.issues == issues
@@ -667,29 +700,36 @@ def test_conflicting_label_in_suffix_signed_or_accounting_position_stays_unresol
     ("tax", "expected", "issues"),
     [
         # Suffix position, including the "$"-style labels.
-        ("0.95 C$", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("0.95 CA$", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),  # not read as "A$"
-        ("0.95 A$", "AUD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("0.95 AU$", "AUD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("0.95 MX$", "MXN", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
+        ("0.95 C$", "CAD", (I.TAX_INVALID,)),
+        ("0.95 CA$", "CAD", (I.TAX_INVALID,)),  # not read as "A$"
+        ("0.95 A$", "AUD", (I.TAX_INVALID,)),
+        ("0.95 AU$", "AUD", (I.TAX_INVALID,)),
+        ("0.95 MX$", "MXN", (I.TAX_INVALID,)),
         ("0.95 US$", "USD", (I.TAX_INVALID,)),
         # Signed and accounting-negative positions, around either kind of label.
-        ("-C$0.95", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("- C$0.95", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("(C$0.95)", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("( CAD 0.95 )", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("(0.95 C$)", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("-0.95 CAD", "CAD", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("(€0.95)", "EUR", (I.TAX_INVALID, I.CURRENCY_UNSUPPORTED)),
-        ("-USD 0.95", "USD", (I.TAX_INVALID,)),
-        ("(USD 0.95)", "USD", (I.TAX_INVALID,)),
+        ("-C$0.95", "CAD", (I.TAX_INVALID,)),
+        ("- C$0.95", "CAD", (I.TAX_INVALID,)),
+        ("(C$0.95)", "CAD", (I.TAX_INVALID,)),
+        ("( CAD 0.95 )", "CAD", (I.TAX_INVALID,)),
+        ("(0.95 C$)", "CAD", (I.TAX_INVALID,)),
+        ("-0.95 CAD", "CAD", (I.TAX_INVALID,)),
+        ("(€0.95)", "EUR", (I.TAX_INVALID,)),
+        # Supported account currencies' markers are removed keeping the sign, as with "$".
+        ("-USD 0.95", "USD", ()),
+        ("(USD 0.95)", "USD", ()),
+        ("(0.95 USD)", "USD", ()),
+        ("-₪0.95", "ILS", ()),
+        ("(₪0.95)", "ILS", ()),
+        ("(0.95 ₪)", "ILS", ()),
+        ('0.95 ש"ח', "ILS", ()),
+        ("(0.95 ש״ח)", "ILS", ()),
     ],
 )
 def test_currency_labels_recognized_in_every_position(
     tax: str, expected: str, issues: tuple[NormalizationIssue, ...]
 ) -> None:
     # No currency field, so a single label decides the currency on its own.
-    document = normalize(currency=None, tax=tax)
+    document = normalize(**({"currency": None} | PLAIN_AMOUNTS | {"tax": tax}))
 
     assert document.currency == expected
     assert document.issues == issues
@@ -743,8 +783,8 @@ def test_document_number_length() -> None:
         (None, None),
         ("", None),
         ("  a \n b\t", "a b"),
-        ("ab​c", "abc"),  # zero-width space removed
-        ("abc‮def", "abcdef"),  # bidi override removed
+        ("ab\u200bc", "abc"),  # zero-width space removed
+        ("abc\u202edef", "abcdef"),  # bidi override removed
         ("a\x00b", "a b"),  # NUL becomes a space
     ],
 )
@@ -773,7 +813,6 @@ def test_issue_order_is_field_order_and_unique() -> None:
         I.SUBTOTAL_INVALID,
         I.TAX_INVALID,
         I.TIP_INVALID,
-        I.CURRENCY_UNSUPPORTED,
         I.DOCUMENT_NUMBER_INVALID,
     )
 
@@ -807,14 +846,14 @@ def test_fixture_documents_through_fake_extractor_and_normalization() -> None:
         "SAMPLE COFFEE",
         date(2026, 3, 2),
         Decimal("12.40"),
-        (),
+        (I.DATE_AMBIGUOUS,),  # "03/02/2026 08:14 AM" also reads as 3 February
     )
     invoice = normalized["invoice-office-supply.pdf"]
     assert invoice.document_type is DocumentType.INVOICE
     assert (invoice.document_date, invoice.total) == (date(2026, 2, 20), Decimal("245.99"))
     assert invoice.issues == (I.CURRENCY_MISSING,)
     assert normalized["receipt-unreadable.png"].issues[0] is I.DOCUMENT_UNREADABLE
-    assert normalized["receipt-eur.jpg"].issues == (I.TOTAL_INVALID, I.CURRENCY_UNSUPPORTED)
+    assert normalized["receipt-eur.jpg"].issues == (I.TOTAL_INVALID,)
     assert normalized["receipt-invalid-output.pdf"].issues == (I.EXTRACTION_FAILED,)
     assert normalized["receipt-no-fixture.pdf"].issues == (I.EXTRACTION_FAILED,)
     assert [r.error_code for r in results[-2:]] == [
@@ -823,7 +862,257 @@ def test_fixture_documents_through_fake_extractor_and_normalization() -> None:
     ]
 
 
-def test_normalize_extraction_rejects_undeclared_date_order_support() -> None:
-    """Contract stub: only month-first is implemented until the i18n batch lands."""
-    with pytest.raises(NotImplementedError):
-        normalize_extraction(ok_result(), date_order=DateOrder.DMY)
+# ============================================================================= multilingual
+
+
+def test_clean_text_is_nfc_and_keeps_zero_width_joiners() -> None:
+    assert clean_text("Cafe\u0301") == "Café"
+    assert clean_text("מי\u200cשום") == "מי\u200cשום"
+    assert clean_text("\u200fקפה\u200e") == "קפה"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("סופר דוגמה", "סופר דוגמה"),
+        ("קָפֶה תל־אביב", "קפה תל אביב"),  # niqqud dropped, maqaf is a separator
+        ('מאפיית הדוגמה בע"מ', "מאפיית הדוגמה"),
+        ("מאפיית הדוגמה בע״מ", "מאפיית הדוגמה"),
+        ("מאפיית הדוגמה בעמ", "מאפיית הדוגמה"),
+        ("מאפיית הדוגמה בע'מ", "מאפיית הדוגמה"),
+        ('עמותת הדוגמה ע"ר', "עמותת הדוגמה"),
+        ('חברת הדוגמה חל"צ', "חברת הדוגמה"),
+        ('בע"מ', "בעמ"),  # never stripped down to nothing
+        ('רמי לוי 2006 בע"מ', "רמי לוי 2006"),  # no longer collapses to "2006"
+        ("שופרסל Deal", "שופרסל DEAL"),  # mixed names keep both scripts
+        ("SQ *סופר דוגמה #0412", "סופר דוגמה"),  # processor prefix and store number
+        ('מאפייה Ltd. בע"מ', "מאפייה"),
+        ("\u200fקפה\u200e", "קפה"),
+        ("مطعم الياسمين", "مطعم الياسمين"),
+        ("Кафе «Пример» ООО", "КАФЕ ПРИМЕР ООО"),  # Cyrillic legal forms are not stripped
+        ("Straße 5", "STRASSE 5"),  # case folding of the sharp s (documented)
+    ],
+)
+def test_normalize_vendor_keeps_every_script(raw: str, expected: str) -> None:
+    assert normalize_vendor(raw) == expected
+
+
+def test_hebrew_vendor_is_valid_not_flagged() -> None:
+    document = normalize(vendor_name='מאפיית הדוגמה בע"מ')
+
+    assert document.vendor == 'מאפיית הדוגמה בע"מ'  # display keeps the original
+    assert document.vendor_normalized == "מאפיית הדוגמה"
+    assert document.issues == ()
+
+
+def test_vendor_display_keeps_niqqud_and_key_drops_it() -> None:
+    document = normalize(vendor_name="קָפֶה")
+
+    assert document.vendor == "קָפֶה"
+    assert document.vendor_normalized == "קפה"
+
+
+@pytest.mark.parametrize(
+    "raw", ["₪", "NIS", "nis", "ILS", 'ש"ח', "ש״ח", "שח", "ש'ח", "שקל", "שקלים", " \u200fש״ח "]
+)
+def test_shekel_aliases(raw: str) -> None:
+    assert normalize_currency(raw) == "ILS"
+
+
+@pytest.mark.parametrize(
+    ("amounts", "currency", "expected_total", "issues"),
+    [
+        ({"total": "₪45.90"}, "ILS", "45.90", ()),
+        ({"total": "45.90 ₪"}, "ILS", "45.90", ()),
+        ({"total": "45.90₪"}, "ILS", "45.90", ()),
+        ({"total": "ILS 45.90"}, "ILS", "45.90", ()),
+        ({"total": "NIS45.90"}, "ILS", "45.90", ()),
+        ({"total": "45.90 nis"}, "ILS", "45.90", ()),
+        ({"total": "\u200f₪45.90"}, "ILS", "45.90", ()),
+        # Rejected number formats stay rejected; the label is still currency evidence.
+        ({"total": "₪1.234,56"}, "ILS", None, (I.TOTAL_INVALID,)),
+        ({"total": "₪٤٥"}, "ILS", None, (I.TOTAL_INVALID,)),  # Arabic-Indic digits
+        ({"total": "(₪45.90)"}, "ILS", "-45.90", (I.TOTAL_NOT_POSITIVE,)),
+        ({"total": "-₪45.90"}, "ILS", "-45.90", (I.TOTAL_NOT_POSITIVE,)),
+        ({"total": "(45.90 ₪)"}, "ILS", "-45.90", (I.TOTAL_NOT_POSITIVE,)),
+        ({"total": "45.90 ש״ח"}, "ILS", "45.90", ()),
+        ({"total": '45.90 ש"ח'}, "ILS", "45.90", ()),
+        ({"total": "45.90ש״ח"}, "ILS", "45.90", ()),
+        ({"total": "45.90 שח"}, "ILS", "45.90", ()),
+        ({"total": "45.90 אש״ח"}, None, None, (I.TOTAL_INVALID, I.CURRENCY_MISSING)),
+        # A bare "$" on one amount contradicts a shekel label on another.
+        ({"total": "$45.90", "tax": "₪0.95"}, None, "45.90", (I.CURRENCY_AMBIGUOUS,)),
+        ({"total": "USD 45.90", "tax": "₪0.95"}, None, "45.90", (I.CURRENCY_AMBIGUOUS,)),
+    ],
+)
+def test_shekel_amount_labels(
+    amounts: dict[str, str],
+    currency: str | None,
+    expected_total: str | None,
+    issues: tuple[NormalizationIssue, ...],
+) -> None:
+    document = normalize(**({"currency": None, "subtotal": None, "tax": None} | amounts))
+
+    assert document.currency == currency
+    assert (str(document.total) if document.total is not None else None) == expected_total
+    assert document.issues == issues
+
+
+@pytest.mark.parametrize("raw", ["NIS", "nis", "Nis"])
+def test_nis_is_never_returned_as_a_currency_code(raw: str) -> None:
+    assert normalize(currency=raw, **PLAIN_AMOUNTS).currency == "ILS"
+    assert normalize(currency=None, total=f"{raw} 12.40", tax=None, subtotal=None).currency == (
+        "ILS"
+    )
+
+
+@pytest.mark.parametrize(
+    ("currency", "amounts", "expected", "issues"),
+    [
+        # A bare "$" on an amount rules out a non-dollar currency: never silently ignored.
+        ('ש"ח', {"total": "$45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("ILS", {"total": "$45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("EUR", {"tax": "$0.95"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("€", {"total": "($45.90)"}, None, (I.TOTAL_NOT_POSITIVE, I.CURRENCY_AMBIGUOUS)),
+        (None, {"total": "$45.90", "tax": "€0.95"}, None, (I.TAX_INVALID, I.CURRENCY_AMBIGUOUS)),
+        # ... and the other direction: a shekel label against a dollar currency field.
+        ("USD", {"total": "₪45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        ("$", {"total": "₪45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        # A "$" agrees with every dollar currency, and labels containing "$" are not bare.
+        ("USD", {"total": "$45.90"}, "USD", ()),
+        ("CAD", {"total": "$45.90"}, "CAD", ()),
+        ("ILS", {"total": "US$45.90"}, None, (I.CURRENCY_AMBIGUOUS,)),
+        (None, {"total": "$45.90"}, None, (I.CURRENCY_MISSING,)),
+        ("ILS", {"total": "45.90"}, "ILS", ()),
+    ],
+)
+def test_currency_marks_on_amounts_that_disagree_leave_the_currency_unset(
+    currency: str | None,
+    amounts: dict[str, str],
+    expected: str | None,
+    issues: tuple[NormalizationIssue, ...],
+) -> None:
+    document = normalize(**({"currency": currency} | PLAIN_AMOUNTS | amounts))
+
+    assert document.currency == expected
+    assert document.issues == issues
+
+
+@pytest.mark.parametrize(
+    ("currency", "expected", "issues"),
+    [
+        ("ILS", "ILS", ()),
+        ("₪", "ILS", ()),
+        ("ש״ח", "ILS", ()),
+        ("CAD", "CAD", ()),  # recorded as a fact; never compared with the account here
+        (None, None, (I.CURRENCY_MISSING,)),  # Hebrew text never implies ILS
+    ],
+)
+def test_currency_is_recorded_without_comparing_to_an_account(
+    currency: str | None, expected: str | None, issues: tuple[NormalizationIssue, ...]
+) -> None:
+    document = normalize(
+        vendor_name="סופר דוגמה", currency=currency, total="45.90", subtotal=None, tax=None
+    )
+
+    assert document.currency == expected
+    assert document.issues == issues
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("קבלה", DocumentType.RECEIPT),
+        ("חשבונית", DocumentType.INVOICE),
+        ("חשבונית מס", DocumentType.INVOICE),
+        ("חשבונית מס קבלה", DocumentType.INVOICE),
+        ("חשבונית מס/קבלה", DocumentType.INVOICE),
+        ("חשבונית מס / קבלה", DocumentType.INVOICE),
+        ("  חשבונית   מס ", DocumentType.INVOICE),
+        ("INVOICE", DocumentType.INVOICE),
+    ],
+)
+def test_hebrew_document_types(raw: str, expected: DocumentType) -> None:
+    document = normalize(document_type=raw)
+
+    assert document.document_type is expected
+    assert document.issues == ()
+
+
+def test_unknown_hebrew_document_type_is_flagged() -> None:
+    document = normalize(document_type="תעודת משלוח")  # delivery note
+
+    assert document.document_type is DocumentType.OTHER
+    assert document.issues == (I.DOCUMENT_TYPE_UNRECOGNIZED,)
+
+
+# ============================================================================= declared date order
+
+
+@pytest.mark.parametrize(
+    ("raw", "order", "expected", "ambiguous"),
+    [
+        ("05/03/2026", DateOrder.MDY, date(2026, 5, 3), True),
+        ("05/03/2026", DateOrder.DMY, date(2026, 3, 5), True),
+        ("5/3/2026", DateOrder.DMY, date(2026, 3, 5), True),
+        ("05.03.2026", DateOrder.DMY, date(2026, 3, 5), True),
+        ("13/03/2026", DateOrder.DMY, date(2026, 3, 13), False),
+        ("13.03.2026 08:14", DateOrder.DMY, date(2026, 3, 13), False),
+        ("03/13/2026", DateOrder.MDY, date(2026, 3, 13), False),
+        ("03/03/2026", DateOrder.DMY, date(2026, 3, 3), False),
+        ("31/12/2026", DateOrder.DMY, date(2026, 12, 31), False),
+        ("05/03/26", DateOrder.DMY, date(2026, 3, 5), True),
+        ("13.03.26", DateOrder.DMY, date(2026, 3, 13), True),  # two-digit year
+        ("2026-03-05", DateOrder.DMY, date(2026, 3, 5), False),  # ISO is never reordered
+        ("Mar 5, 2026", DateOrder.DMY, date(2026, 3, 5), False),
+        ("5 Mar 2026", DateOrder.MDY, date(2026, 3, 5), False),
+    ],
+)
+def test_parse_document_date_in_declared_order(
+    raw: str, order: DateOrder, expected: date, ambiguous: bool
+) -> None:
+    parsed = parse_document_date(raw, order)
+
+    assert (parsed.value, parsed.ambiguous) == (expected, ambiguous)
+
+
+@pytest.mark.parametrize(
+    ("raw", "order", "message"),
+    [
+        ("13/03/2026", DateOrder.MDY, "MM/DD/YYYY (declared month-first order)"),
+        ("03/13/2026", DateOrder.DMY, "DD/MM/YYYY (declared day-first order)"),
+        ("31.02.2026", DateOrder.DMY, "declared day-first order"),
+        ("05.03.2026", DateOrder.MDY, "unrecognized format"),  # dots only day-first
+        ("2026.03.05", DateOrder.DMY, "unrecognized format"),
+    ],
+)
+def test_parse_document_date_rejects_impossible_dates_in_declared_order(
+    raw: str, order: DateOrder, message: str
+) -> None:
+    with pytest.raises(ValueError, match=re.escape(message)):
+        parse_document_date(raw, order)
+
+
+@pytest.mark.parametrize(
+    ("raw", "order", "expected", "issues"),
+    [
+        ("05/03/2026", DateOrder.DMY, date(2026, 3, 5), (I.DATE_AMBIGUOUS,)),
+        ("05/03/2026", DateOrder.MDY, date(2026, 5, 3), (I.DATE_AMBIGUOUS,)),
+        ("13/03/2026", DateOrder.DMY, date(2026, 3, 13), ()),
+        ("13/03/2026", DateOrder.MDY, None, (I.DATE_INVALID,)),
+        ("03/03/2026", DateOrder.DMY, date(2026, 3, 3), ()),
+    ],
+)
+def test_normalize_extraction_uses_the_declared_date_order(
+    raw: str, order: DateOrder, expected: date | None, issues: tuple[NormalizationIssue, ...]
+) -> None:
+    document = normalize_extraction(ok_result(document_date=raw), date_order=order)
+
+    assert document.document_date == expected
+    assert document.issues == issues
+
+
+def test_normalize_extraction_defaults_to_month_first() -> None:
+    assert normalize_extraction(ok_result(document_date="05/03/2026")).document_date == date(
+        2026, 5, 3
+    )
