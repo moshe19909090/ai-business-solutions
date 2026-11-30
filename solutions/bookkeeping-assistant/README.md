@@ -83,7 +83,7 @@ Three things are kept separate:
 
 Support levels:
 
-- **Hebrew and English: supported**, meaning the acceptance gate passes: all supported Hebrew
+- **Hebrew and English: supported**, meaning the acceptance suite in `tests/acceptance/` passes: all supported Hebrew
   scenarios pass, there are zero false matches on the negative controls, the golden scenarios
   pass (including shuffled and NFD variants), and there is no English regression.
 - **Arabic, Russian, Chinese and other scripts: preservation only.** Text is preserved end to
@@ -96,13 +96,13 @@ one; see `docs/rtl-ui-requirements.md`). See also `docs/report-contract.md`.
 
 ## Transactions CSV format
 
-UTF-8 (a BOM is fine), with a header row. Column names are case-insensitive; order does not matter.
+Encoded as declared in the regional format (`utf-8` by default, a BOM is fine; `utf-16` or `windows-1255`), with a header row. Column names are case-insensitive; order does not matter.
 
 | Column | Required | Format |
 |---|---|---|
-| `date` | yes | `YYYY-MM-DD` or `MM/DD/YYYY` (US month-first) |
+| `date` | yes | `YYYY-MM-DD`, or `MM/DD/YYYY` / `DD/MM/YYYY` according to the declared date order (`mdy` by default) |
 | `description` | yes | non-empty text |
-| `amount` | yes | US format; negative = money out. `$`, `1,234.56`, and `(12.00)` accepted |
+| `amount` | yes | US format; negative = money out. `$`, `1,234.56`, and `(12.00)` accepted; U+2212 minus and trailing minus (`45.90-`) are accepted; symbols other than `$` are rejected |
 | `transaction_id` | no | 1-64 chars: letters, digits, `. _ : -`. Must be unique. If blank, an ID is derived from the line number |
 
 Extra columns are kept as evidence but otherwise ignored. Limits: 5 MB, 2,000 rows. Documents: PDF, PNG, or JPEG (detected by file signature), up to 25 files of 10 MB each. Byte-identical uploads are processed once and reported as duplicates.

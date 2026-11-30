@@ -63,8 +63,8 @@ fixes what the data already guarantees and what a UI must do.
 
 ### Copy and export
 
-- Copy-to-clipboard strips directional isolates (U+2066 to U+2069) and other bidi controls
-  that the renderer added, so pasted amounts and sentences are clean.
+- When copying a single value (amount, ID, date), strip directional isolates. When copying
+  rendered sentences, keep the isolates so amounts keep their order.
 - CSV export is UTF-8 **with a BOM** so spreadsheet apps detect Hebrew correctly. Keep the
   column headers in English.
 - CSV export must guard against formula injection: a cell that starts with `=`, `+`, `-`,

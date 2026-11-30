@@ -23,58 +23,63 @@ LOCALES = list(Locale)
 
 SAMPLE_VALUE = "-12.40"
 
-ENGLISH_FORBIDDEN = (
-    "error",
-    "errors",
-    "wrong",
-    "incorrect",
-    "fraud",
-    "fraudulent",
-    "suspicious",
-    "violation",
-    "invalid",
-    "failed",
-    "failure",
-    "confidence",
-    "the receipt says",
+ENGLISH_FORBIDDEN = re.compile(
+    r"\b(error|wrong|incorrect|fraud|suspic|suspect|violat|invalid|fail|confiden)"
+    r"|the receipt says",
+    re.IGNORECASE,
 )
-"""Words the reviewer-facing English must not use (matched as whole words)."""
+"""Word-start stems the reviewer-facing English must not use (inflections are caught too)."""
 
 HEBREW_FORBIDDEN_STEMS = (
     "שגיאה",
     "שגיאות",
+    "שגיאת",
     "טעות",
+    "טעויות",
     "הונאה",
+    "הונאות",
     "חשוד",
+    "חשודה",
+    "חשודים",
+    "חשודות",
     "חשד",
+    "חשדות",
     "הפרה",
     "הפרות",
     "שגוי",
+    "שגויה",
+    "שגויים",
+    "שגויות",
     "נכשל",
+    "נכשלה",
+    "נכשלו",
+    "כישלון",
     "לא תקין",
+    "לא תקינה",
+    "לא תקינים",
+    "לא תקינות",
     "רמת ביטחון",
     "רמת הביטחון",
     "רמת ודאות",
+    "ביטחון",
 )
-"""Hebrew terms to avoid. Matched with optional one-letter prefixes (ה, ב, ל, ו, מ, ש, כ)."""
+"""Hebrew terms to avoid. Matched with up to three prefix letters (ו, ב, כ, ל, מ, ש, ה)."""
 
 HEBREW_LETTER = re.compile(r"[א-ת]")
-LATIN_LETTER = re.compile(r"[A-Za-z]")
 
 
 def _params_for(template: str) -> dict[str, str]:
     return dict.fromkeys(placeholders(template), SAMPLE_VALUE)
 
 
-def _words_present(text: str, words: tuple[str, ...]) -> list[str]:
-    lowered = text.lower()
-    return [w for w in words if re.search(rf"(?<![a-z]){re.escape(w)}(?![a-z])", lowered)]
+def _english_hits(text: str) -> list[str]:
+    return [m.group(0) for m in ENGLISH_FORBIDDEN.finditer(text)]
 
 
 def _hebrew_hits(text: str) -> list[str]:
     hits = []
     for stem in HEBREW_FORBIDDEN_STEMS:
-        if re.search(rf"(?<![א-ת])[הבלומשכ]?{re.escape(stem)}(?![א-ת])", text):
+        if re.search(rf"(?<![א-ת])[ובכלמשה]{{0,3}}{re.escape(stem)}(?![א-ת])", text):
             hits.append(stem)
     return hits
 
@@ -155,27 +160,33 @@ def test_hebrew_templates_contain_hebrew_letters() -> None:
 def test_english_has_no_hebrew_and_hebrew_has_no_untranslated_english_sentences() -> None:
     for key, template in load_catalog(Locale.EN).messages.items():
         assert not HEBREW_LETTER.search(template), key
-    allowed_latin = re.compile(r"^(?:AI|SHA|\d|[\s\-+()])*$")
+    allowed_latin = re.compile(r"^(?:AI|SHA-256)$")
     for key, template in load_catalog(Locale.HE).messages.items():
-        latin_words = re.findall(r"[A-Za-z][A-Za-z0-9\-]*", re.sub(r"\{[a-z_]+\}", "", template))
+        latin_words = re.findall(
+            r"[A-Za-z][A-Za-z0-9\-]*[A-Za-z0-9]|[A-Za-z]", re.sub(r"\{[a-z_]+\}", "", template)
+        )
         for word in latin_words:
             assert allowed_latin.match(word), (key, word)
 
 
 def test_forbidden_vocabulary_absent() -> None:
     for key, template in load_catalog(Locale.EN).messages.items():
-        assert not _words_present(template, ENGLISH_FORBIDDEN), key
+        assert not _english_hits(template), key
     for key, template in load_catalog(Locale.HE).messages.items():
         assert not _hebrew_hits(template), key
 
 
 def test_forbidden_checkers_catch_examples() -> None:
-    assert _words_present("An Error was found", ENGLISH_FORBIDDEN) == ["error"]
-    assert not _words_present("terrorist", ENGLISH_FORBIDDEN)
+    assert _english_hits("An Error was found") == ["Error"]
+    assert _english_hits("It failed") == ["fail"]
+    assert _english_hits("Suspicious item") == ["Suspic"]
+    assert not _english_hits("terrorist")
     assert _hebrew_hits("הפרש סכום") == []  # similar-looking word, not a forbidden term
-    assert _hebrew_hits("מושגיאה") == []  # stem inside a longer word
+    assert _hebrew_hits("משגיאהו") == []  # stem inside a longer word
     assert _hebrew_hits("נמצאה שגיאה") == ["שגיאה"]
     assert _hebrew_hits("בטעות") == ["טעות"]
+    assert _hebrew_hits("והשגיאה") == ["שגיאה"]
+    assert "נכשלה" in _hebrew_hits("נכשלה")
 
 
 @pytest.mark.parametrize("locale", LOCALES)
@@ -248,4 +259,14 @@ def test_disclaimer_states_limits_in_both_languages() -> None:
     english = load_catalog(Locale.EN).messages["report.disclaimer"].lower()
     for phrase in ("not an accounting, audit, tax or legal", "ai-read", "does not change"):
         assert phrase in english
-    assert LATIN_LETTER.search(english)
+    hebrew = load_catalog(Locale.HE).messages["report.disclaimer"]
+    for phrase in ("חשבונאית", "ביקורת", "מס", "משפטית", "אינו משנה", "AI"):
+        assert phrase in hebrew
+
+
+def test_every_english_ai_read_label_keeps_ai_in_hebrew() -> None:
+    english = load_catalog(Locale.EN).messages
+    hebrew = load_catalog(Locale.HE).messages
+    for key, template in english.items():
+        if "AI-read" in template:
+            assert "AI" in hebrew[key], key

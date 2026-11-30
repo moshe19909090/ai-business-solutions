@@ -107,15 +107,16 @@ probabilities** and are not a confidence percentage. Do not read 0.9 as "90% lik
   confidence %, "the receipt says".
 - Severity is a review priority. Never describe it as risk.
 - Hebrew wording follows the same rules (for example "ייתכן", "לבדיקה", "קריאת AI"), uses
-  accountants' vocabulary (קבלה, חשבונית, תנועה בבנק, מסמך) and contains no bidirectional
+  bookkeeping vocabulary (תנועה, מסמך, סך הכול, זיכוי) and contains no bidirectional
   control characters; the renderer isolates parameter values.
 
 ## Worked example
 
-A Hebrew report (`locale: "he"`) for an ILS account. A bank outflow had no document, and one
-uploaded invoice from a Hebrew-named vendor was close but not chosen. This is a trimmed
-example; `U+2066`/`U+2069` isolates around parameter values are written here as `⁦` and `⁩`
-only in the explanation, as the renderer produces them.
+A Hebrew report (`locale: "he"`) for an ILS account. A bank outflow had no document. One
+uploaded invoice whose AI-read vendor is in Latin letters was close but not chosen; it appears
+as evidence only, because `missing_document` findings keep such candidates in evidence and not
+in `document_ids`. This is a trimmed example. Isolates around parameter values are shown as the
+JSON escapes `\u2066` and `\u2069`.
 
 ```json
 {
@@ -133,7 +134,7 @@ only in the explanation, as the renderer produces them.
       "message": "missing_document",
       "params": {"amount": "-420.00", "currency": "ILS", "date": "2026-03-05", "threshold": "250.00"},
       "title": "ייתכן שחסר מסמך",
-      "explanation": "בין המסמכים שהועלו לא נמצא מסמך שמתאים לתשלום יוצא זה על סך ⁦-420.00⁩ ⁦ILS⁩ בתאריך ⁦2026-03-05⁩. תשלומים יוצאים של ⁦250.00⁩ ⁦ILS⁩ ומעלה ללא מסמך מוצגים לבדיקה.",
+      "explanation": "בין המסמכים שהועלו לא נמצא מסמך שמתאים לתשלום יוצא זה על סך \u2066-420.00\u2069 \u2066ILS\u2069 בתאריך \u20662026-03-05\u2069. תשלומים יוצאים של \u2066250.00\u2069 \u2066ILS\u2069 ומעלה ללא מסמך מוצגים לבדיקה.",
       "severity": "medium",
       "hints": ["vendor_not_comparable"],
       "next_action": "request_document",
