@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "מַאֲפִיַּית הַדּוּגְמָה",
+    "source_text": "מַאֲפִיַּית הַדּוּגְמָה",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-06-01",
+    "source_text": "2026-06-01",
+    "page": 1
+  },
+  "total": {
+    "value": "31.00",
+    "source_text": "31.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": {
+    "value": "7301",
+    "source_text": "7301",
+    "page": 1
+  }
+}

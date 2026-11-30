@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "מאפיית הדוגמה",
+    "source_text": "מאפיית הדוגמה",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-04-06",
+    "source_text": "2026-04-06",
+    "page": 1
+  },
+  "total": {
+    "value": "18.40",
+    "source_text": "18.40",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": {
+    "value": "אין",
+    "source_text": "אין",
+    "page": 1
+  },
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": null
+}

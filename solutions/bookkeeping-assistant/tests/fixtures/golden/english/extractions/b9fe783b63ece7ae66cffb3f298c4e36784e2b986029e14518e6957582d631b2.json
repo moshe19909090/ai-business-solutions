@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Quick Print Shop",
+    "source_text": "Quick Print Shop",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-03-27",
+    "source_text": "2026-03-27",
+    "page": 1
+  },
+  "total": {
+    "value": "31.00",
+    "source_text": "31.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": {
+    "value": "QP-77",
+    "source_text": "QP-77",
+    "page": 1
+  }
+}

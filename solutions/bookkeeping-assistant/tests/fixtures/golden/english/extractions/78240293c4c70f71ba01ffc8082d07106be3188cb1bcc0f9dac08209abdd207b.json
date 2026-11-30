@@ -1,0 +1,31 @@
+{
+  "document_type": {
+    "value": "receipt",
+    "source_text": "receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Blue Heron Diner",
+    "source_text": "Blue Heron Diner",
+    "page": 1
+  },
+  "document_date": {
+    "value": "2026-03-04",
+    "source_text": "2026-03-04",
+    "page": 1
+  },
+  "total": {
+    "value": "44.00",
+    "source_text": "44.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "USD",
+    "page": 1
+  },
+  "document_number": null
+}

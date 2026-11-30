@@ -19,3 +19,5 @@
 
 If you change a document, its hash changes. Rename its extraction fixture to match.
 `test_fixture_extractions_match_fixture_documents` catches mismatches.
+
+Multilingual acceptance scenarios (`multilingual/`) and golden end-to-end sets (`golden/`) are documented in `multilingual/README.md`; they are owned by the QA suite in `tests/acceptance` and `tests/integration`.
