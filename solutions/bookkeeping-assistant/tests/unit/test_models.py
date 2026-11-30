@@ -379,6 +379,7 @@ def test_match_result_ambiguous_multiple_documents_valid() -> None:
         status=MatchStatus.AMBIGUOUS,
         candidates=(make_candidate("doc-a"), make_candidate("doc-b")),
         ambiguity_reasons=(AmbiguityReason.MULTIPLE_DOCUMENTS,),
+        tied_document_ids=("doc-a", "doc-b"),
     )
 
     assert result.document_id is None
@@ -392,6 +393,7 @@ def test_match_result_ambiguous_shared_document_with_single_candidate() -> None:
         candidates=(make_candidate("doc-a"),),
         ambiguity_reasons=(AmbiguityReason.SHARED_DOCUMENT,),
         competing_candidates=(make_candidate("doc-a", transaction_id="txn-0003"),),
+        tied_document_ids=("doc-a",),
     )
 
     assert [c.transaction_id for c in result.competing_candidates] == ["txn-0003"]
@@ -408,6 +410,7 @@ def test_match_result_ambiguous_both_reasons() -> None:
             make_candidate("doc-a", transaction_id="txn-0003"),
             make_candidate("doc-a", transaction_id="txn-0004"),
         ),
+        tied_document_ids=("doc-a", "doc-b"),
     )
 
     payload = result.model_dump(mode="json")
@@ -789,6 +792,7 @@ def _ambiguous(**overrides: Any) -> MatchResult:
         "status": MatchStatus.AMBIGUOUS,
         "candidates": (make_candidate("doc-a"), make_candidate("doc-b"), make_candidate("doc-c")),
         "ambiguity_reasons": (AmbiguityReason.MULTIPLE_DOCUMENTS,),
+        "tied_document_ids": ("doc-a", "doc-b"),
     }
     data.update(overrides)
     return MatchResult.model_validate(data)
@@ -801,8 +805,9 @@ def test_tied_document_ids_name_the_actual_tie() -> None:
     assert MatchResult.model_validate_json(result.model_dump_json()) == result
 
 
-def test_tied_document_ids_are_optional_until_the_matcher_fills_them() -> None:
-    assert _ambiguous().tied_document_ids == ()
+def test_ambiguous_result_requires_tied_document_ids() -> None:
+    with pytest.raises(ValidationError, match="must list its tied_document_ids"):
+        _ambiguous(tied_document_ids=())
 
 
 @pytest.mark.parametrize(

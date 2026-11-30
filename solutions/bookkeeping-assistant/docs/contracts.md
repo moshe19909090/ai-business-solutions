@@ -34,7 +34,7 @@ Nothing is ever converted.
 ### Agent B (i18n core)
 
 Unchanged:
-- `normalize_vendor(text: str) -> str`. Returns `""` only when no letter of any script remains.
+- `normalize_vendor(text: str) -> str`. Returns `""` only when no letter of any script remains. Digit-only keys (`76`) are kept, because an empty key means "unknown merchant".
 - `match_transactions(transactions, documents, config) -> MatchingOutcome`
 
 New keyword arguments, each with a default that keeps today's behaviour:
@@ -46,9 +46,9 @@ T0 adds both keyword signatures as stubs that raise `NotImplementedError` for no
 Matching obligations:
 - Compare a document's currency with `config.account.currency`, not with a constant.
 - Keep the exclusion values final: `unreadable`, `total_unavailable`, `total_not_positive`, `date_unavailable` and `currency_mismatch` (renamed in T0). `messages.DOCUMENT_EXCLUSION_CODES` mirrors them, and a test keeps the two in sync.
-- Fill `MatchResult.tied_document_ids` for **every** ambiguous result. The model accepts an empty tuple only until B lands; integration then makes it required.
-- Record `MatchAssumption.VENDOR_NOT_COMPARABLE` when two vendor names share no script. Never auto-assign a candidate that relies on it.
-- Stop emitting `NormalizationIssue.CURRENCY_UNSUPPORTED` (deprecated).
+- Fill `MatchResult.tied_document_ids` for **every** ambiguous result (required by the model since integration).
+- Record `MatchAssumption.VENDOR_NOT_COMPARABLE` when two vendor names share no script. Never auto-assign a candidate that relies on it: alone it leaves the transaction UNMATCHED with the candidate kept; inside a near tie the transaction is AMBIGUOUS.
+- Normalization records facts only; `NormalizationIssue.CURRENCY_UNSUPPORTED` was removed at integration.
 
 `text.py` public API:
 

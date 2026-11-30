@@ -385,9 +385,6 @@ class NormalizationIssue(StrEnum):
     CURRENCY_AMBIGUOUS = "currency_ambiguous"
     """A symbol shared by several currencies (``$``) with nothing explicit to resolve it, or
     explicit indicators that disagree. The currency is left unset rather than guessed."""
-    CURRENCY_UNSUPPORTED = "currency_unsupported"
-    """Deprecated. Normalization records facts only; comparing the document currency with the
-    account currency is done in matching and validation. To be removed once nothing emits it."""
     DOCUMENT_NUMBER_INVALID = "document_number_invalid"
 
 
@@ -471,8 +468,9 @@ class MatchResult(DomainModel):
     tied_document_ids: tuple[str, ...] = Field(
         default=(),
         description=(
-            "The documents that are actually near-tied for this transaction, sorted. Only for"
-            " ambiguous results. `candidates` may also list documents that went elsewhere."
+            "The documents that are actually near-tied for this transaction, sorted. Required"
+            " (non-empty) for ambiguous results and empty otherwise. `candidates` may also list"
+            " documents that went elsewhere."
         ),
     )
 
@@ -534,10 +532,9 @@ class MatchResult(DomainModel):
         self._check_tied_documents()
 
     def _check_tied_documents(self) -> None:
-        # Optional until the matcher fills it; once filled it must be exact.
         tied = self.tied_document_ids
         if not tied:
-            return
+            raise ValueError("an ambiguous result must list its tied_document_ids")
         if list(tied) != sorted(set(tied)):
             raise ValueError("tied_document_ids must be sorted and unique")
         if not set(tied) <= self._candidate_document_ids:
