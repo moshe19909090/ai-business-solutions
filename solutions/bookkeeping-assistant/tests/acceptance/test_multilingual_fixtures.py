@@ -9,6 +9,8 @@ from typing import Any, Final
 
 import pytest
 
+from bookkeeping_assistant.extraction.schema import DocumentExtraction
+
 FIXTURES: Final = Path(__file__).parent.parent / "fixtures"
 MANIFEST: Final = FIXTURES / "multilingual" / "scenarios.toml"
 GOLDEN_DIRS: Final = (FIXTURES / "golden" / "english", FIXTURES / "golden" / "hebrew")
@@ -93,6 +95,33 @@ def test_golden_files_are_utf8_without_bom_and_documents_are_ascii(golden: Path)
         content = path.read_bytes()
         assert content.isascii(), path.name
         assert content.startswith(b"%PDF-"), path.name
+
+
+def _cf_chars(text: str) -> list[str]:
+    return [f"U+{ord(c):04X}" for c in text if unicodedata.category(c) == "Cf"]
+
+
+@pytest.mark.parametrize("golden", GOLDEN_DIRS, ids=lambda p: p.name)
+def test_golden_json_has_no_invisible_characters(golden: Path) -> None:
+    for path in [golden / "expected_findings.json", *(golden / "extractions").iterdir()]:
+        assert not _cf_chars(path.read_text("utf-8")), path.name
+
+
+@pytest.mark.parametrize("golden", GOLDEN_DIRS, ids=lambda p: p.name)
+def test_golden_extractions_are_valid_extraction_schema(golden: Path) -> None:
+    for path in (golden / "extractions").iterdir():
+        DocumentExtraction.model_validate_json(path.read_bytes())
+
+
+def test_english_golden_csv_has_no_invisible_characters() -> None:
+    assert not _cf_chars((GOLDEN_DIRS[0] / "transactions.csv").read_text("utf-8"))
+
+
+def test_hebrew_golden_csv_has_exactly_one_invisible_character_on_the_h16_row() -> None:
+    lines = (GOLDEN_DIRS[1] / "transactions.csv").read_text("utf-8").splitlines()
+    assert _cf_chars("\n".join(lines)) == ["U+202E"]
+    (row,) = [line for line in lines if line.endswith(",H16")]
+    assert row.split(",")[1].startswith("\u202e")
 
 
 @pytest.mark.parametrize("golden", GOLDEN_DIRS, ids=lambda p: p.name)

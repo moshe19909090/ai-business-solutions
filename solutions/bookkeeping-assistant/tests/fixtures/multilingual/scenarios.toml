@@ -206,6 +206,7 @@ date_order = "mdy"
 csv = "date,description,amount\n13/03/2026,סופר דוגמה,-54.90\n"
 outcome = "error"
 error_column = "date"
+error_message_contains_any = ["mdy", "month"]
 [[scenario.cases]]
 op = "csv"
 note = "dotted dates only when day-first is declared"
@@ -319,6 +320,17 @@ issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
 [[scenario.cases]]
 op = "normalize"
 fields = { currency = "שקל" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "שח" }
+currency = "ILS"
+issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
+[[scenario.cases]]
+op = "normalize"
+fields = { currency = "ILS" }
 currency = "ILS"
 issues_exclude = ["currency_invalid", "currency_ambiguous", "currency_missing"]
 
@@ -494,13 +506,13 @@ fix_owner = "B"
 op = "match"
 transactions = [{ id = "t1", date = "2026-03-02", description = "SUPER DUGMA", amount = "-54.90" }]
 documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "54.90" }]
-expect = [{ txn = "t1", status_in = ["unmatched", "ambiguous"] }]
+expect = [{ txn = "t1", status = "unmatched" }]
 candidate_assumptions = [{ txn = "t1", document = "d1", include = ["vendor_not_comparable"] }]
 [[scenario.cases]]
 op = "match"
 transactions = [{ id = "t1", date = "2026-03-02", description = "סופר דוגמה", amount = "-54.90" }]
 documents = [{ label = "d1", vendor = "SUPER DUGMA", date = "2026-03-02", total = "54.90" }]
-expect = [{ txn = "t1", status_in = ["unmatched", "ambiguous"] }]
+expect = [{ txn = "t1", status = "unmatched" }]
 candidate_assumptions = [{ txn = "t1", document = "d1", include = ["vendor_not_comparable"] }]
 
 [[scenario]]
@@ -552,8 +564,9 @@ fix_owner = "B"
 op = "match"
 config = { account_currency = "ILS", missing_document_threshold = "250.00", high_severity_delta = "200.00" }
 transactions = [{ id = "t1", date = "2026-03-02", description = "סופר דוגמה", amount = "-250.00" }]
-documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "250.00", currency = "ש\"ח" }]
+documents = [{ label = "d1", vendor = "סופר דוגמה", date = "2026-03-02", total = "250.00", currency = "ILS" }]
 expect = [{ txn = "t1", status = "matched", document = "d1" }]
+candidate_assumptions = [{ txn = "t1", document = "d1", exclude = ["currency_unconfirmed"] }]
 [[scenario.cases]]
 op = "match"
 config = { account_currency = "ILS", missing_document_threshold = "250.00", high_severity_delta = "200.00" }

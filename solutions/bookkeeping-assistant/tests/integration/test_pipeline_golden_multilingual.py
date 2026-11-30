@@ -35,7 +35,7 @@ REVIEW_PENDING: Final = (
     "pending_phase5: bookkeeping_assistant.review (Agent A) is not on this branch yet;"
     " the lead removes this mark at integration"
 )
-pending = pytest.mark.xfail(strict=True, reason=REVIEW_PENDING)
+pending = pytest.mark.xfail(strict=True, reason=REVIEW_PENDING, raises=ModuleNotFoundError)
 
 View = dict[str, Any]
 
@@ -123,9 +123,11 @@ def test_hebrew_golden_is_identical_on_shuffled_input() -> None:
     random.Random(7).shuffle(rows)
     shuffled_csv = "\n".join([lines[0], *rows, ""]).encode("utf-8")
     shuffled_uploads = list(reversed(uploads))
-    report, labels = run_pipeline(shuffled_csv, shuffled_uploads, extractions)
+    report, _ = run_pipeline(shuffled_csv, shuffled_uploads, extractions)
 
-    assert canonical(views(report, labels)) == canonical(views(base_report, base_labels))
+    # Reversed uploads make ingestion keep the other copy of a duplicate as the original, so
+    # file names differ. Document IDs are content hashes and stay the same: label by the base run.
+    assert canonical(views(report, base_labels)) == canonical(views(base_report, base_labels))
     assert {f.id for f in report.findings} == {f.id for f in base_report.findings}
 
 
@@ -162,9 +164,13 @@ def _noisy_extraction(text: str) -> str:
 @pending
 def test_hebrew_golden_with_nfd_and_bidi_marks_gives_the_same_findings() -> None:
     csv_bytes, uploads, extractions = load_inputs(GOLDEN)
-    report, labels = run_pipeline(
-        _noisy_csv(csv_bytes), uploads, {k: _noisy_extraction(v) for k, v in extractions.items()}
-    )
+    noisy_csv = _noisy_csv(csv_bytes)
+    noisy_extractions = {k: _noisy_extraction(v) for k, v in extractions.items()}
+    # Guard against a vacuous copy: NFD must really have decomposed something (CAF\u00c9).
+    assert "E\u0301" in noisy_csv.decode("utf-8")
+    assert any("E\u0301" in v or "e\u0301" in v for v in noisy_extractions.values())
+    assert "\u200f" in noisy_csv.decode("utf-8")
+    report, labels = run_pipeline(noisy_csv, uploads, noisy_extractions)
     assert_matches_expected(views(report, labels), expected_findings())
 
 
@@ -173,6 +179,8 @@ def test_hebrew_golden_report_json_keeps_hebrew_and_bidi_safe_evidence() -> None
     report, _ = run_pipeline(*load_inputs(GOLDEN))
     payload = report.model_dump_json()
     assert "סופר דוגמה" in payload
+    for text in ("مخبز التجربة", "Магазин Пример"):
+        assert text in payload, text
     assert "\\u05" not in payload, "Hebrew must not be \\u-escaped in report JSON"
     evidence = [
         e

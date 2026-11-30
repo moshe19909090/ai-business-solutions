@@ -46,7 +46,13 @@ from bookkeeping_assistant.profiles import AccountProfile, CsvEncoding, DateOrde
 MANIFEST: Final = Path(__file__).parent.parent / "fixtures" / "multilingual" / "scenarios.toml"
 XFAIL_STATUSES: Final = frozenset({"known_gap", "pending_phase5"})
 BIDI_CONTROLS: Final = frozenset(
-    {"؜", "‎", "‏", *map(chr, range(0x202A, 0x202F)), *map(chr, range(0x2066, 0x206A))}
+    {
+        "\u061c",
+        "\u200e",
+        "\u200f",
+        *map(chr, range(0x202A, 0x202F)),
+        *map(chr, range(0x2066, 0x206A)),
+    }
 )
 FIELD_NAMES: Final = (
     "document_type",
@@ -186,7 +192,7 @@ def _op_normalize(case: Case) -> None:
         assert document.vendor == unicodedata.normalize("NFC", original)
     if case.get("vendor_keeps_niqqud"):
         assert document.vendor is not None
-        assert any("ְ" <= c <= "ׇ" for c in document.vendor)
+        assert any(unicodedata.category(c) == "Mn" for c in document.vendor)
     if "currency" in case:
         assert (document.currency or "") == case["currency"]
     if "total" in case:
@@ -257,7 +263,9 @@ def _op_match(case: Case) -> None:
             c for c in results[expected["txn"]].candidates if c.document_id == expected["document"]
         ]
         assert candidates, f"no candidate for {expected}"
-        assert set(expected["include"]) <= {a.value for a in candidates[0].assumptions}
+        found = {a.value for a in candidates[0].assumptions}
+        assert set(expected.get("include", [])) <= found, found
+        assert not set(expected.get("exclude", [])) & found, found
     excluded = {e.document_id: {r.value for r in e.reasons} for e in outcome.excluded_documents}
     for expected in case.get("excluded", []):
         assert excluded.get(expected["document"]) == set(expected["reasons"]), excluded
@@ -354,7 +362,12 @@ def _params() -> list[Any]:
         marks = []
         if scenario["status"] in XFAIL_STATUSES:
             reason = f"{scenario['status']} ({scenario['fix_owner']}): {scenario['title']}"
-            marks.append(pytest.mark.xfail(strict=True, reason=reason))
+            raises = (
+                ModuleNotFoundError
+                if scenario["status"] == "pending_phase5"
+                else (AssertionError, CsvValidationError, NotImplementedError)
+            )
+            marks.append(pytest.mark.xfail(strict=True, reason=reason, raises=raises))
         params.append(pytest.param(scenario, id=scenario["id"], marks=marks))
     return params
 

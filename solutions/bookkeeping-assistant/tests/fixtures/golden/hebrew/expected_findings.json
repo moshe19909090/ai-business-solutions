@@ -44,6 +44,26 @@
     "message": "missing_document",
     "severity": "medium",
     "transactions": [
+      "H14"
+    ],
+    "documents": [],
+    "hints": []
+  },
+  {
+    "type": "missing_document",
+    "message": "missing_document",
+    "severity": "medium",
+    "transactions": [
+      "H15"
+    ],
+    "documents": [],
+    "hints": []
+  },
+  {
+    "type": "missing_document",
+    "message": "missing_document",
+    "severity": "medium",
+    "transactions": [
       "H16"
     ],
     "documents": [],
