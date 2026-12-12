@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bookkeeping Exception Assistant</title>
+<style>
+  :root {
+    color-scheme: light;
+    --ink: #1c2430; --muted: #5d6877; --line: #dfe3e8; --bg: #f6f7f9; --card: #fff;
+    --accent: #1f5fbf; --accent-ink: #fff;
+    --high: #9b1c1c; --high-bg: #fde8e8; --medium: #8a5a00; --medium-bg: #fff3d6;
+    --low: #35506b; --low-bg: #e6eef6; --info: #4b5563; --info-bg: #eceff3;
+    --ok: #17613a; --ok-bg: #e3f4ea;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); line-height: 1.45;
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", "Noto Sans Hebrew", "Arial Hebrew", Arial, sans-serif;
+  }
+  main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 64px; }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  .sub { color: var(--muted); margin: 0 0 16px; }
+  .banner { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; font-size: 14px; }
+  .banner.live { background: var(--ok-bg); color: var(--ok); }
+  .banner.fake { background: var(--medium-bg); color: var(--medium); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px; margin-bottom: 16px; }
+  .grid { display: grid; gap: 16px; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  .field { margin-bottom: 12px; }
+  .hint { color: var(--muted); font-size: 13px; font-weight: 400; }
+  input[type=file], select, input[type=text] {
+    width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit;
+  }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+  .row > * { flex: 1 1 160px; }
+  button {
+    font: inherit; font-weight: 600; padding: 10px 18px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: #fff; color: var(--ink);
+  }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .files { margin: 6px 0 0; padding-inline-start: 18px; color: var(--muted); font-size: 13px; max-height: 120px; overflow: auto; }
+  .status { margin-inline-start: 4px; color: var(--muted); }
+  .bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; width: 220px; margin-top: 6px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; transition: width .2s; }
+  .problem { background: var(--high-bg); color: var(--high); padding: 12px 14px; border-radius: 8px; margin-top: 12px; }
+  .problem ul { margin: 6px 0 0; padding-inline-start: 18px; }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin-bottom: 14px; }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fff; }
+  .stat b { display: block; font-size: 26px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 13px; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .chip { padding: 2px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+  .sev-high { color: var(--high); background: var(--high-bg); }
+  .sev-medium { color: var(--medium); background: var(--medium-bg); }
+  .sev-low { color: var(--low); background: var(--low-bg); }
+  .sev-info, .st-ignored { color: var(--info); background: var(--info-bg); }
+  .st-matched { color: var(--ok); background: var(--ok-bg); }
+  .st-ambiguous { color: var(--medium); background: var(--medium-bg); }
+  .st-unmatched { color: var(--high); background: var(--high-bg); }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+  .tab { border: 0; background: none; padding: 8px 14px; border-radius: 8px 8px 0 0; color: var(--muted); }
+  .tab[aria-selected=true] { color: var(--ink); border-bottom: 2px solid var(--accent); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: start; color: var(--muted); font-weight: 600; font-size: 12.5px; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tbl { overflow-x: auto; }
+  .title { font-weight: 600; }
+  .caveat { color: var(--medium); font-size: 13px; margin-top: 4px; }
+  details { margin-top: 6px; }
+  summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+  .evidence { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; }
+  .evidence li { padding: 4px 0; border-top: 1px dashed var(--line); }
+  .prov { display: inline-block; font-size: 11px; font-weight: 700; padding: 0 6px; border-radius: 4px; margin-inline-end: 6px; background: var(--info-bg); color: var(--info); }
+  .prov.ai_extraction { background: var(--medium-bg); color: var(--medium); }
+  .quote { color: var(--muted); }
+  .disclaimer { color: var(--muted); font-size: 13px; margin-top: 14px; }
+  .empty { color: var(--muted); padding: 14px 4px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="t-title"></h1>
+  <p class="sub" id="t-sub"></p>
+  <div id="banner" class="banner" hidden></div>
+
+  <section class="card">
+    <div class="row" style="margin-bottom:12px">
+      <div>
+        <h2 id="t-step1" style="margin:0"></h2>
+      </div>
+      <div style="flex:2 1 280px; display:flex; gap:8px; align-items:center; justify-content:flex-end; flex-wrap:wrap">
+        <select id="demo-select" style="max-width:300px"></select>
+        <button id="demo-load" type="button"></button>
+      </div>
+    </div>
+    <div class="grid">
+      <div class="field">
+        <label for="csv" id="t-csv"></label>
+        <input id="csv" type="file" accept=".csv,text/csv">
+        <div class="hint" id="t-csv-hint"></div>
+      </div>
+      <div class="field">
+        <label for="docs" id="t-docs"></label>
+        <input id="docs" type="file" multiple accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg">
+        <ul class="files" id="doc-list"></ul>
+      </div>
+    </div>
+    <div class="row">
+      <div class="field"><label for="currency" id="t-currency"></label><select id="currency"></select></div>
+      <div class="field"><label for="date-order" id="t-dates"></label><select id="date-order"></select></div>
+      <div class="field"><label for="locale" id="t-locale"></label><select id="locale"></select></div>
+    </div>
+    <div class="row" id="thresholds" hidden>
+      <div class="field"><label for="missing" id="t-missing"></label><input id="missing" type="text" inputmode="decimal"></div>
+      <div class="field"><label for="delta" id="t-delta"></label><input id="delta" type="text" inputmode="decimal"></div>
+    </div>
+    <div class="actions">
+      <button id="run" class="primary" type="button"></button>
+      <div>
+        <span class="status" id="status" role="status" aria-live="polite"></span>
+        <div class="bar" id="bar" hidden><div></div></div>
+      </div>
+    </div>
+    <div class="problem" id="problem" hidden></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="card">
+      <div class="actions" style="justify-content:space-between; margin-bottom:12px">
+        <h2 id="t-summary" style="margin:0"></h2>
+        <div class="actions">
+          <a id="dl-csv"><button type="button" id="t-dl-csv"></button></a>
+          <a id="dl-json"><button type="button" id="t-dl-json"></button></a>
+        </div>
+      </div>
+      <div class="cards" id="stats"></div>
+      <div class="chips" id="chips"></div>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tab-ex" aria-selected="true"></button>
+        <button class="tab" role="tab" id="tab-tx" aria-selected="false"></button>
+        <button class="tab" role="tab" id="tab-docs" aria-selected="false"></button>
+      </div>
+      <div id="pane-ex" class="tbl"></div>
+      <div id="pane-tx" class="tbl" hidden></div>
+      <div id="pane-docs" class="tbl" hidden></div>
+      <p class="disclaimer" id="disclaimer"></p>
+    </div>
+  </section>
+</main>
+
+<script>
+"use strict";
+const T = {
+  en: {
+    title: "Bookkeeping Exception Assistant",
+    sub: "Upload a bank export and the receipts you have. Get a short list of what needs a bookkeeper's attention, with the evidence.",
+    live: m => `Live AI reading of uploaded documents: ${m}.`,
+    fake: "Demo mode: this server replays recorded readings of the bundled demo documents (no live AI). Other files cannot be read in this mode.",
+    step1: "1. Load data", loadDemo: "Load demo set", pickDemo: "Choose a demo set…",
+    csv: "Bank transactions (CSV)", csvHint: "Columns: date, description, amount. Optional: transaction_id.",
+    docs: "Receipts and invoices (PDF, JPG, PNG)",
+    currency: "Account currency", dates: "Dates in the CSV and documents", locale: "Report language",
+    mdy: "Month first (03/09 = March 9)", dmy: "Day first (03/09 = 3 September)",
+    missing: "List outflows without a document at or above", delta: "High priority when amounts differ by more than",
+    run: "Run Review", needFiles: "Choose a transactions CSV and at least one document first.",
+    uploading: "Uploading…", reading: (d, t) => `Reading documents… ${d} of ${t}`, checking: "Matching and checking…",
+    done: "Review finished.", failed: "The review could not be completed.",
+    summary: "Review summary", dlCsv: "Download CSV", dlJson: "Download JSON",
+    sTx: "Outflows reviewed", sMatched: "Matched to a document", sAttention: "Findings to review", sDocs: "Documents read", sDup: "Same file uploaded again",
+    tabEx: "Exceptions", tabTx: "Transactions", tabDocs: "Documents",
+    none: "No exceptions found for the uploaded data.",
+    cSeverity: "Priority", cWhat: "What needs review", cItems: "Transaction / document", cNext: "Suggested next step", cEvidence: "Evidence",
+    showEv: n => `Show evidence (${n})`,
+    cDate: "Date", cDesc: "Description", cAmount: "Amount", cStatus: "Status", cDoc: "Matched document",
+    cFile: "File", cVendor: "Vendor (AI-read)", cDocDate: "Date (AI-read)", cTotal: "Total (AI-read)", cType: "Type", cRead: "Reading",
+    matched: "Matched", ambiguous: "Several possible documents", unmatched: "No document", ignored: "Money in (not checked)",
+    readOk: "Read", readFailed: "Could not be read",
+    types: { missing_document: "Missing document", amount_mismatch: "Amount difference", duplicate_document: "Possible duplicate",
+      ambiguous_match: "Ambiguous match", incomplete_document: "Needs checking", unmatched_document: "Unmatched document" },
+    prov: { bank_export: "Bank", ai_extraction: "AI-read", computed: "Computed", upload: "Upload" },
+    problemTitle: "Please check the files", sec: "Sev",
+  },
+  he: {
+    title: "עוזר חריגות לחשבונאות",
+    sub: "העלו דוח בנק ואת הקבלות שיש לכם. תקבלו רשימה קצרה של מה שדורש תשומת לב של מנהל החשבונות, יחד עם הראיות.",
+    live: m => `קריאת AI חיה של המסמכים שהועלו: ${m}.`,
+    fake: "מצב הדגמה: השרת מנגן קריאות מוקלטות של מסמכי ההדגמה בלבד (ללא AI חי). קבצים אחרים לא ייקראו במצב זה.",
+    step1: "1. טעינת נתונים", loadDemo: "טעינת סט הדגמה", pickDemo: "בחרו סט הדגמה…",
+    csv: "תנועות בנק (CSV)", csvHint: "עמודות: date, description, amount. אופציונלי: transaction_id.",
+    docs: "קבלות וחשבוניות (PDF, JPG, PNG)",
+    currency: "מטבע החשבון", dates: "פורמט תאריכים בקובץ ובמסמכים", locale: "שפת הדוח",
+    mdy: "חודש קודם (03/09 = 9 במרץ)", dmy: "יום קודם (03/09 = 3 בספטמבר)",
+    missing: "הצג תנועות יוצאות ללא מסמך מסכום של", delta: "עדיפות גבוהה כשההפרש גדול מ",
+    run: "Run Review", needFiles: "בחרו קובץ תנועות CSV ומסמך אחד לפחות.",
+    uploading: "מעלה…", reading: (d, t) => `קורא מסמכים… ${d} מתוך ${t}`, checking: "מתאים ובודק…",
+    done: "הבדיקה הסתיימה.", failed: "לא ניתן היה להשלים את הבדיקה.",
+    summary: "סיכום הבדיקה", dlCsv: "הורדת CSV", dlJson: "הורדת JSON",
+    sTx: "תנועות יוצאות שנבדקו", sMatched: "הותאמו למסמך", sAttention: "ממצאים לבדיקה", sDocs: "מסמכים שנקראו", sDup: "אותו קובץ הועלה שוב",
+    tabEx: "חריגות", tabTx: "תנועות", tabDocs: "מסמכים",
+    none: "לא נמצאו חריגות בנתונים שהועלו.",
+    cSeverity: "עדיפות", cWhat: "מה דורש בדיקה", cItems: "תנועה / מסמך", cNext: "צעד מוצע", cEvidence: "ראיות",
+    showEv: n => `הצג ראיות (${n})`,
+    cDate: "תאריך", cDesc: "תיאור", cAmount: "סכום", cStatus: "סטטוס", cDoc: "מסמך מותאם",
+    cFile: "קובץ", cVendor: "ספק (קריאת AI)", cDocDate: "תאריך (קריאת AI)", cTotal: "סכום (קריאת AI)", cType: "סוג", cRead: "קריאה",
+    matched: "הותאם", ambiguous: "כמה מסמכים אפשריים", unmatched: "אין מסמך", ignored: "כסף נכנס (לא נבדק)",
+    readOk: "נקרא", readFailed: "לא ניתן היה לקרוא",
+    types: { missing_document: "מסמך חסר", amount_mismatch: "הפרש בסכום", duplicate_document: "כפילות אפשרית",
+      ambiguous_match: "התאמה לא חד-משמעית", incomplete_document: "דורש בדיקה", unmatched_document: "מסמך ללא תנועה" },
+    prov: { bank_export: "בנק", ai_extraction: "קריאת AI", computed: "חושב", upload: "העלאה" },
+    problemTitle: "נא לבדוק את הקבצים", sec: "עד'",
+  },
+};
+
+const $ = id => document.getElementById(id);
+const state = { cfg: null, lang: "en", job: null, result: null, demos: [] };
+const tr = () => T[state.lang];
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v; else if (k === "text") el.textContent = v; else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined) el.append(kid);
+  return el;
+}
+// Content from files (vendor, descriptions, quotes) may be in any script: let the browser pick its direction.
+const user = (text, extra) => h("bdi", { dir: "auto", ...(extra || {}) }, String(text));
+const ltr = text => h("bdi", { dir: "ltr", class: "num" }, String(text));
+const money = (amount, currency) => ltr(currency ? `${amount} ${currency}` : amount);
+
+function setLang(lang) {
+  state.lang = lang;
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === "he" ? "rtl" : "ltr";
+  const t = tr();
+  $("t-title").textContent = t.title; $("t-sub").textContent = t.sub;
+  $("t-step1").textContent = t.step1; $("demo-load").textContent = t.loadDemo;
+  $("t-csv").textContent = t.csv; $("t-csv-hint").textContent = t.csvHint; $("t-docs").textContent = t.docs;
+  $("t-currency").textContent = t.currency; $("t-dates").textContent = t.dates; $("t-locale").textContent = t.locale;
+  $("t-missing").textContent = t.missing; $("t-delta").textContent = t.delta;
+  $("run").textContent = t.run; $("t-summary").textContent = t.summary;
+  $("t-dl-csv").textContent = t.dlCsv; $("t-dl-json").textContent = t.dlJson;
+  $("tab-ex").textContent = t.tabEx; $("tab-tx").textContent = t.tabTx; $("tab-docs").textContent = t.tabDocs;
+  fillSelect($("date-order"), [["mdy", t.mdy], ["dmy", t.dmy]]);
+  fillDemoSelect();
+  renderBanner();
+}
+function fillSelect(sel, options) {
+  const keep = sel.value;
+  sel.replaceChildren(...options.map(([v, label]) => h("option", { value: v, text: label })));
+  if (keep) sel.value = keep;
+}
+function fillDemoSelect() {
+  const sel = $("demo-select"), keep = sel.value;
+  sel.replaceChildren(h("option", { value: "", text: tr().pickDemo }),
+    ...state.demos.map(d => h("option", { value: d.name, text: d.label[state.lang] || d.label.en })));
+  sel.value = keep;
+}
+function renderBanner() {
+  const b = $("banner"); if (!state.cfg) return;
+  b.hidden = false; b.className = "banner " + (state.cfg.live_ai ? "live" : "fake");
+  b.textContent = state.cfg.live_ai ? tr().live(state.cfg.extractor_label) : tr().fake;
+}
+
+function updateThresholds() { $("thresholds").hidden = $("currency").value === "USD"; }
+function listFiles() {
+  const files = [...$("docs").files];
+  $("doc-list").replaceChildren(...files.map(f => h("li", {}, user(f.name))));
+}
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error("request failed"), { detail: body.detail || { message: res.statusText } });
+  return body;
+}
+
+async function loadDemo() {
+  const demo = state.demos.find(d => d.name === $("demo-select").value);
+  if (!demo) return;
+  clearProblem();
+  const base = `/api/demo-files/${encodeURIComponent(demo.name)}`;
+  const fetchFile = async (url, name, type) => new File([await (await fetch(url)).blob()], name, { type });
+  const csv = new DataTransfer(), docs = new DataTransfer();
+  csv.items.add(await fetchFile(`${base}/transactions.csv`, "transactions.csv", "text/csv"));
+  for (const name of demo.documents) docs.items.add(await fetchFile(`${base}/documents/${encodeURIComponent(name)}`, name, ""));
+  $("csv").files = csv.files; $("docs").files = docs.files; listFiles();
+  $("currency").value = demo.account_currency; $("date-order").value = demo.date_order; $("locale").value = demo.locale;
+  $("missing").value = demo.missing_document_threshold || ""; $("delta").value = demo.high_severity_delta || "";
+  updateThresholds(); setLang(demo.locale);
+  $("results").hidden = true; $("status").textContent = "";
+}
+
+function showProblem(detail) {
+  const box = $("problem"); box.replaceChildren(h("b", { text: detail.message || tr().failed }));
+  if (detail.issues && detail.issues.length) {
+    box.append(h("ul", {}, detail.issues.slice(0, 12).map(i => h("li", {},
+      i.row_number ? `Row ${i.row_number}${i.column ? " · " + i.column : ""}: ` : "",
+      i.filename ? h("span", {}, user(i.filename), ": ") : "", user(i.message)))));
+  }
+  box.hidden = false;
+}
+const clearProblem = () => { $("problem").hidden = true; };
+
+async function run() {
+  clearProblem();
+  if (!$("csv").files.length || !$("docs").files.length) return showProblem({ message: tr().needFiles });
+  const form = new FormData();
+  form.append("transactions", $("csv").files[0]);
+  for (const f of $("docs").files) form.append("documents", f, f.name);
+  for (const [k, id] of [["account_currency", "currency"], ["date_order", "date-order"], ["locale", "locale"]]) form.append(k, $(id).value);
+  if ($("currency").value !== "USD") { form.append("missing_document_threshold", $("missing").value); form.append("high_severity_delta", $("delta").value); }
+  $("run").disabled = true; $("results").hidden = true; setProgress(null, tr().uploading);
+  try {
+    const job = await api("/api/reviews", { method: "POST", body: form });
+    await poll(job.id);
+  } catch (e) {
+    showProblem(e.detail || { message: tr().failed }); setProgress(false, "");
+  } finally { $("run").disabled = false; }
+}
+
+function setProgress(fraction, text) {
+  $("status").textContent = text; const bar = $("bar");
+  bar.hidden = fraction === false; if (typeof fraction === "number") bar.firstElementChild.style.width = Math.round(fraction * 100) + "%";
+  if (fraction === null) bar.firstElementChild.style.width = "6%";
+}
+async function poll(id) {
+  for (;;) {
+    const s = await api(`/api/reviews/${id}`);
+    if (s.status === "processing") {
+      const { done, total } = s.progress;
+      setProgress(total ? done / total : 0, done < total ? tr().reading(done, total) : tr().checking);
+      await new Promise(r => setTimeout(r, 600)); continue;
+    }
+    if (s.status === "failed") { setProgress(false, ""); return showProblem({ message: s.error || tr().failed }); }
+    setProgress(false, tr().done); state.result = s.result; state.jobId = id;
+    setLang(s.result.report.locale); render(); return;
+  }
+}
+
+function render() {
+  const { report, transactions, labels } = state.result, t = tr();
+  const docs = new Map(report.inputs.documents.map(d => [d.id, d]));
+  const norm = new Map(report.documents.map(d => [d.document_id, d]));
+  const ext = new Map(report.extractions.map(e => [e.document_id, e]));
+  const txs = new Map(transactions.map(x => [x.id, x]));
+  const matches = new Map(report.matches.map(m => [m.transaction_id, m]));
+  const cur = report.config.account.currency;
+  const count = s => report.matches.filter(m => m.status === s).length;
+
+  $("dl-csv").href = `/api/reviews/${state.jobId}/report.csv`; $("dl-json").href = `/api/reviews/${state.jobId}/report.json`;
+  const stat = (n, label) => h("div", { class: "stat" }, h("b", { text: n }), h("span", { text: label }));
+  $("stats").replaceChildren(stat(report.matches.length, t.sTx), stat(count("matched"), t.sMatched),
+    stat(report.summary.total, t.sAttention), stat(report.documents.length, t.sDocs), stat(report.inputs.duplicate_uploads.length, t.sDup));
+  $("chips").replaceChildren(...["high", "medium", "low", "info"].filter(s => report.summary.by_severity[s])
+    .map(s => h("span", { class: `chip sev-${s}`, text: `${labels["severity." + s]}: ${report.summary.by_severity[s]}` })));
+  $("disclaimer").textContent = report.disclaimer;
+
+  // Exceptions
+  const rows = report.findings.map(f => {
+    const items = h("td", {});
+    f.transaction_ids.forEach(id => { const x = txs.get(id); if (x) items.append(h("div", {}, user(x.description), " · ", ltr(x.date), " · ", money(x.amount, cur))); });
+    f.document_ids.forEach(id => items.append(h("div", {}, "📄 ", user(docs.get(id)?.filename || id))));
+    const what = h("td", {}, h("div", { class: "title" }, user(f.title)), h("div", {}, user(f.explanation)));
+    if (f.hints.length) what.append(h("div", { class: "caveat" }, f.hints.map(k => h("div", {}, user(labels["hint." + k] || k)))));
+    const ev = h("details", {}, h("summary", { text: t.showEv(f.evidence.length) }),
+      h("ul", { class: "evidence" }, f.evidence.map(e => h("li", {},
+        h("span", { class: `prov ${e.provenance}`, text: t.prov[e.provenance] || e.provenance }), user(e.label), ": ",
+        e.currency ? money(e.value, e.currency) : user(e.value),
+        e.quote ? h("div", { class: "quote" }, "“", user(e.quote), "”", e.page ? ` (p. ${e.page})` : "") : null))));
+    what.append(ev);
+    return h("tr", {}, h("td", {}, h("span", { class: `chip sev-${f.severity}`, text: labels["severity." + f.severity] })),
+      what, items, h("td", { text: labels["next_action." + f.next_action] || f.next_action }));
+  });
+  $("pane-ex").replaceChildren(rows.length
+    ? h("table", {}, h("thead", {}, h("tr", {}, [t.cSeverity, t.cWhat, t.cItems, t.cNext].map(c => h("th", { text: c })))), h("tbody", {}, rows))
+    : h("div", { class: "empty", text: t.none }));
+
+  // Transactions
+  const statusOf = x => { const m = matches.get(x.id); return m ? m.status : "ignored"; };
+  $("pane-tx").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, [t.cDate, t.cDesc, t.cAmount, t.cStatus, t.cDoc].map(c => h("th", { text: c })))),
+    h("tbody", {}, transactions.map(x => { const s = statusOf(x), m = matches.get(x.id);
+      return h("tr", {}, h("td", {}, ltr(x.date)), h("td", {}, user(x.description)), h("td", {}, money(x.amount, cur)),
+        h("td", {}, h("span", { class: `chip st-${s}`, text: t[s] })),
+        h("td", {}, m && m.document_id ? user(docs.get(m.document_id)?.filename || "") : "")); }))));
+
+  // Documents
+  $("pane-docs").replaceChildren(h("table", {}, h("thead", {}, h("tr", {}, [t.cFile, t.cType, t.cVendor, t.cDocDate, t.cTotal, t.cRead].map(c => h("th", { text: c })))),
+    h("tbody", {}, [...docs.values()].map(d => { const n = norm.get(d.id), e = ext.get(d.id), ok = e && e.status === "ok";
+      return h("tr", {}, h("td", {}, user(d.filename)), h("td", { text: n.document_type }), h("td", {}, n.vendor ? user(n.vendor) : "—"),
+        h("td", {}, n.document_date ? ltr(n.document_date) : "—"), h("td", {}, n.total ? money(n.total, n.currency) : "—"),
+        h("td", { text: ok ? t.readOk : `${t.readFailed} (${e ? e.error_code : "?"})` })); }))));
+  $("results").hidden = false; $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function selectTab(name) {
+  for (const k of ["ex", "tx", "docs"]) { $("tab-" + k).setAttribute("aria-selected", k === name); $("pane-" + k).hidden = k !== name; }
+}
+
+async function init() {
+  state.cfg = await api("/api/config"); state.demos = state.cfg.demos;
+  fillSelect($("currency"), state.cfg.currencies.map(c => [c, c]));
+  fillSelect($("locale"), [["en", "English"], ["he", "עברית"]]);
+  $("missing").value = ""; $("delta").value = "";
+  $("currency").addEventListener("change", updateThresholds);
+  $("docs").addEventListener("change", listFiles);
+  $("locale").addEventListener("change", () => setLang($("locale").value));
+  $("demo-load").addEventListener("click", loadDemo);
+  $("run").addEventListener("click", run);
+  for (const k of ["ex", "tx", "docs"]) $("tab-" + k).addEventListener("click", () => selectTab(k));
+  updateThresholds(); setLang("en");
+}
+init().catch(e => showProblem({ message: "Could not reach the server." }));
+</script>
+</body>
+</html>
