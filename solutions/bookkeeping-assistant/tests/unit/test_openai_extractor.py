@@ -218,3 +218,14 @@ def test_response_schema_is_openai_strict_compatible() -> None:
                 check(value)
 
     check(RESPONSE_SCHEMA)
+
+
+def test_reasoning_effort_is_sent_only_when_configured() -> None:
+    responses = FakeResponses(message(text(json.dumps(payload()))))
+    client: Any = SimpleNamespace(responses=responses)
+    plain = OpenAIExtractor(api_key="k", model="m", client=client)
+    tuned = OpenAIExtractor(api_key="k", model="m", client=client, reasoning_effort="low")
+    run(plain)
+    run(tuned, PNG, "x.png")
+    assert "reasoning" not in responses.calls[0]
+    assert responses.calls[1]["reasoning"] == {"effort": "low"}

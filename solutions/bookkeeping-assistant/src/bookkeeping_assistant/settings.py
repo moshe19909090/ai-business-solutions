@@ -31,6 +31,9 @@ class Settings(BaseModel):
     extractor: ExtractorKind = ExtractorKind.FAKE
     openai_api_key: SecretStr | None = Field(default=None, repr=False)
     openai_model: str | None = None
+    openai_reasoning_effort: str | None = Field(
+        default=None, description="Only for reasoning models, e.g. 'low' or 'minimal'."
+    )
     max_concurrency: int = Field(default=DEFAULT_MAX_CONCURRENCY, ge=1, le=16)
     timeout_seconds: float = Field(default=DEFAULT_TIMEOUT_SECONDS, gt=0, le=600)
 
@@ -92,6 +95,8 @@ def load_settings(
         raw["openai_api_key"] = key
     if (model := get("OPENAI_MODEL")) is not None:
         raw["openai_model"] = model
+    if (value := get("OPENAI_REASONING_EFFORT")) is not None:
+        raw["openai_reasoning_effort"] = value
     if (value := get("EXTRACTION_CONCURRENCY")) is not None:
         raw["max_concurrency"] = value
     if (value := get("EXTRACTION_TIMEOUT_SECONDS")) is not None:

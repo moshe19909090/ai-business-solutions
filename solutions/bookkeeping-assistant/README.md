@@ -54,7 +54,8 @@ demo documents. The page says so in a banner. Any other file cannot be read in t
 ```
 EXTRACTOR=openai
 OPENAI_API_KEY=sk-...        # stays on the server; git-ignored
-OPENAI_MODEL=gpt-4o-mini     # any vision model with structured outputs (Responses API)
+OPENAI_MODEL=gpt-5.4-mini    # any vision model with structured outputs (Responses API)
+# OPENAI_REASONING_EFFORT=low  # reasoning models only; omit for gpt-4o-mini (the baseline)
 ```
 
 Each unique document is one API request (an unchanged file is not sent twice per server run).

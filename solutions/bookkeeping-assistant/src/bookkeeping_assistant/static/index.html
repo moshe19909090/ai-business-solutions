@@ -185,7 +185,7 @@ const T = {
     types: { missing_document: "Missing document", amount_mismatch: "Amount difference", duplicate_document: "Possible duplicate",
       ambiguous_match: "Ambiguous match", incomplete_document: "Needs checking", unmatched_document: "Unmatched document" },
     prov: { bank_export: "Bank", ai_extraction: "AI-read", computed: "Computed", upload: "Upload" },
-    problemTitle: "Please check the files", sec: "Sev",
+    symbolOnly: "Only a currency symbol (such as $) is printed, so the currency is not confirmed. Matching used the account currency; nothing was converted. Confirm it when convenient.",
   },
   he: {
     title: "עוזר חריגות לחשבונאות",
@@ -214,7 +214,7 @@ const T = {
     types: { missing_document: "מסמך חסר", amount_mismatch: "הפרש בסכום", duplicate_document: "כפילות אפשרית",
       ambiguous_match: "התאמה לא חד-משמעית", incomplete_document: "דורש בדיקה", unmatched_document: "מסמך ללא תנועה" },
     prov: { bank_export: "בנק", ai_extraction: "קריאת AI", computed: "חושב", upload: "העלאה" },
-    problemTitle: "נא לבדוק את הקבצים", sec: "עד'",
+    symbolOnly: "במסמך מודפס רק סמל מטבע (כמו $), ולכן המטבע לא אושר. ההתאמה נעשתה לפי מטבע החשבון ולא בוצעה המרה. מומלץ לאשר כשנוח.",
   },
 };
 
@@ -376,6 +376,7 @@ function render() {
         h("span", { class: `prov ${e.provenance}`, text: t.prov[e.provenance] || e.provenance }), user(e.label), ": ",
         e.currency ? money(e.value, e.currency) : user(e.value),
         e.quote ? h("div", { class: "quote" }, "“", user(e.quote), "”", e.page ? ` (p. ${e.page})` : "") : null))));
+    if (f.evidence.some(e => e.code === "currency_ambiguous")) what.append(h("div", { class: "caveat", text: t.symbolOnly }));
     what.append(ev);
     return h("tr", {}, h("td", {}, h("span", { class: `chip sev-${f.severity}`, text: labels["severity." + f.severity] })),
       what, items, h("td", { text: labels["next_action." + f.next_action] || f.next_action }));

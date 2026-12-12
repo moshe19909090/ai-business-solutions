@@ -83,6 +83,7 @@ def build_extractor(settings: Settings, demo_dir: Path) -> Extractor:
             api_key=settings.openai_api_key.get_secret_value(),
             model=settings.openai_model,
             timeout=settings.timeout_seconds,
+            reasoning_effort=settings.openai_reasoning_effort,
         )
     fixtures: dict[str, str] = {}
     for path in sorted(demo_dir.glob("*/extractions/*.json")):

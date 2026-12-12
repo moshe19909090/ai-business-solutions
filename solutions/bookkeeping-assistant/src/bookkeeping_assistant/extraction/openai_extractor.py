@@ -25,8 +25,9 @@ from bookkeeping_assistant.extraction.schema import (
 from bookkeeping_assistant.ingestion import IngestedDocument
 from bookkeeping_assistant.models import MediaType
 
-MAX_OUTPUT_TOKENS: Final = 1_500
-"""A full extraction is a few hundred tokens. The cap bounds cost if a model rambles."""
+MAX_OUTPUT_TOKENS: Final = 4_000
+"""A full extraction is a few hundred tokens. The cap bounds cost if a model rambles. It is
+generous because reasoning models count their hidden reasoning tokens against it."""
 DEFAULT_MAX_RETRIES: Final = 2
 
 PROMPT: Final = """\
@@ -116,8 +117,10 @@ class OpenAIExtractor:
         timeout: float = 90.0,
         max_retries: int = DEFAULT_MAX_RETRIES,
         client: AsyncOpenAI | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.model = model
+        self._reasoning_effort = reasoning_effort
         self._client = client or AsyncOpenAI(
             api_key=api_key, timeout=timeout, max_retries=max_retries
         )
@@ -144,8 +147,12 @@ class OpenAIExtractor:
                 "strict": True,
             }
         }
+        extra: Any = (
+            {"reasoning": {"effort": self._reasoning_effort}} if self._reasoning_effort else {}
+        )
         try:
             response = await self._client.responses.create(
+                **extra,
                 model=self.model,
                 instructions=PROMPT,
                 input=request_input,
