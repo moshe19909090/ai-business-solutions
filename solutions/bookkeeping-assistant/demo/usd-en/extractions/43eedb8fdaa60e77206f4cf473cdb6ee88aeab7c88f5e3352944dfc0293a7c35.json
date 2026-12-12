@@ -1,0 +1,43 @@
+{
+  "document_type": {
+    "value": "Invoice",
+    "source_text": "Invoice",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Office Supply Depot",
+    "source_text": "Office Supply Depot",
+    "page": 1
+  },
+  "document_date": {
+    "value": "March 3, 2026",
+    "source_text": "Date March 3, 2026",
+    "page": 1
+  },
+  "total": {
+    "value": "$182.50",
+    "source_text": "TOTAL $182.50",
+    "page": 1
+  },
+  "subtotal": {
+    "value": "$175.00",
+    "source_text": "Subtotal $175.00",
+    "page": 1
+  },
+  "tax": {
+    "value": "$7.50",
+    "source_text": "Tax $7.50",
+    "page": 1
+  },
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "All amounts in USD",
+    "page": 1
+  },
+  "document_number": {
+    "value": "INV-20418",
+    "source_text": "No. INV-20418",
+    "page": 1
+  }
+}

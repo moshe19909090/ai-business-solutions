@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "Invoice",
+    "source_text": "Invoice",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Cloud Hosting Ltd",
+    "source_text": "Cloud Hosting Ltd",
+    "page": 1
+  },
+  "document_date": {
+    "value": "18/03/2026",
+    "source_text": "Date 18/03/2026",
+    "page": 1
+  },
+  "total": {
+    "value": "ILS 410.00",
+    "source_text": "TOTAL ILS 410.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "ILS",
+    "source_text": "TOTAL ILS 410.00",
+    "page": 1
+  },
+  "document_number": {
+    "value": "CH-9921",
+    "source_text": "No. CH-9921",
+    "page": 1
+  }
+}

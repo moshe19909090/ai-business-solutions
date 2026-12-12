@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "קבלה",
+    "source_text": "קבלה",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "מאפיית הקרן",
+    "source_text": "מאפיית הקרן",
+    "page": 1
+  },
+  "document_date": {
+    "value": "12/03/2026",
+    "source_text": "תאריך 12/03/2026",
+    "page": 1
+  },
+  "total": {
+    "value": "₪64.00",
+    "source_text": "סה\"כ ₪64.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "₪",
+    "source_text": "סה\"כ ₪64.00",
+    "page": 1
+  },
+  "document_number": {
+    "value": "4410",
+    "source_text": "מס' 4410",
+    "page": 1
+  }
+}

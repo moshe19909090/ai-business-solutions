@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "Receipt",
+    "source_text": "Receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Euro Cafe",
+    "source_text": "Euro Cafe",
+    "page": 1
+  },
+  "document_date": {
+    "value": "March 17, 2026",
+    "source_text": "Date March 17, 2026",
+    "page": 1
+  },
+  "total": {
+    "value": "18.50 EUR",
+    "source_text": "TOTAL 18.50 EUR",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "EUR",
+    "source_text": "TOTAL 18.50 EUR",
+    "page": 1
+  },
+  "document_number": {
+    "value": "77",
+    "source_text": "No. 77",
+    "page": 1
+  }
+}

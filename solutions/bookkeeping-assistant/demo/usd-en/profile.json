@@ -1,0 +1,23 @@
+{
+  "label": {
+    "en": "USD account, English documents",
+    "he": "חשבון דולרי, מסמכים באנגלית"
+  },
+  "account_currency": "USD",
+  "date_order": "mdy",
+  "csv_encoding": "utf-8",
+  "locale": "en",
+  "documents": [
+    "sample-coffee.pdf",
+    "office-supply-invoice.pdf",
+    "blue-heron-diner.png",
+    "green-leaf-market-a.pdf",
+    "green-leaf-market-b.pdf",
+    "lakeside-books.pdf",
+    "lakeside-books-copy.pdf",
+    "lakeside-books-scan.png",
+    "euro-cafe.jpg",
+    "harbor-taxi.pdf",
+    "blurry-photo.jpg"
+  ]
+}

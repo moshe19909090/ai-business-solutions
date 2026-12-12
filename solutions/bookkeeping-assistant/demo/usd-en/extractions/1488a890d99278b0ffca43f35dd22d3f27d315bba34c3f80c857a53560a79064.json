@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "Receipt",
+    "source_text": "Receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Green Leaf Market",
+    "source_text": "Green Leaf Market",
+    "page": 1
+  },
+  "document_date": {
+    "value": "March 11, 2026",
+    "source_text": "Date March 11, 2026",
+    "page": 1
+  },
+  "total": {
+    "value": "$58.00",
+    "source_text": "TOTAL $58.00",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "All amounts in USD",
+    "page": 1
+  },
+  "document_number": {
+    "value": "1163",
+    "source_text": "No. 1163",
+    "page": 1
+  }
+}

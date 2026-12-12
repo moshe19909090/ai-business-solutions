@@ -1,0 +1,24 @@
+{
+  "label": {
+    "en": "ILS account, Hebrew documents",
+    "he": "חשבון שקלי, מסמכים בעברית"
+  },
+  "account_currency": "ILS",
+  "date_order": "dmy",
+  "csv_encoding": "utf-8",
+  "locale": "he",
+  "missing_document_threshold": "250.00",
+  "high_severity_delta": "200.00",
+  "documents": [
+    "supermarket-receipt.pdf",
+    "pharmacy-receipt.png",
+    "pharmacy-receipt-copy.png",
+    "garden-cafe-receipt.pdf",
+    "computers-invoice.pdf",
+    "bakery-receipt-a.pdf",
+    "bakery-receipt-b.pdf",
+    "cloud-hosting-invoice.pdf",
+    "software-invoice-usd.pdf",
+    "greengrocer-receipt.pdf"
+  ]
+}

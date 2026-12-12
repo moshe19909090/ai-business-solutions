@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "Receipt",
+    "source_text": "Receipt",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "Lakeside Books",
+    "source_text": "Lakeside Books",
+    "page": 1
+  },
+  "document_date": {
+    "value": "March 13, 2026",
+    "source_text": "Date March 13, 2026",
+    "page": 1
+  },
+  "total": {
+    "value": "$23.75",
+    "source_text": "TOTAL $23.75",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "All amounts in USD",
+    "page": 1
+  },
+  "document_number": {
+    "value": "5520",
+    "source_text": "No. 5520",
+    "page": 1
+  }
+}

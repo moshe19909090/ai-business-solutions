@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "קבלה",
+    "source_text": "קבלה",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "סופר השכונה",
+    "source_text": "סופר השכונה",
+    "page": 1
+  },
+  "document_date": {
+    "value": "02/03/2026",
+    "source_text": "תאריך 02/03/2026",
+    "page": 1
+  },
+  "total": {
+    "value": "₪184.30",
+    "source_text": "סה\"כ ₪184.30",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "₪",
+    "source_text": "סה\"כ ₪184.30",
+    "page": 1
+  },
+  "document_number": {
+    "value": "30211",
+    "source_text": "מס' 30211",
+    "page": 1
+  }
+}

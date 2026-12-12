@@ -1,0 +1,43 @@
+{
+  "document_type": {
+    "value": "חשבונית מס",
+    "source_text": "חשבונית מס",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "חשמל ומחשבים בע\"מ",
+    "source_text": "חשמל ומחשבים בע\"מ",
+    "page": 1
+  },
+  "document_date": {
+    "value": "08/03/2026",
+    "source_text": "תאריך 08/03/2026",
+    "page": 1
+  },
+  "total": {
+    "value": "₪1,250.00",
+    "source_text": "סה\"כ ₪1,250.00",
+    "page": 1
+  },
+  "subtotal": {
+    "value": "₪1,068.38",
+    "source_text": "סכום ביניים ₪1,068.38",
+    "page": 1
+  },
+  "tax": {
+    "value": "₪181.62",
+    "source_text": "מע\"מ ₪181.62",
+    "page": 1
+  },
+  "tip": null,
+  "currency": {
+    "value": "₪",
+    "source_text": "סה\"כ ₪1,250.00",
+    "page": 1
+  },
+  "document_number": {
+    "value": "2026-0431",
+    "source_text": "מס' 2026-0431",
+    "page": 1
+  }
+}

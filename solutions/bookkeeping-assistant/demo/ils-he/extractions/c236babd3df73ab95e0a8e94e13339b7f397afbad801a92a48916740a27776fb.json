@@ -1,0 +1,35 @@
+{
+  "document_type": {
+    "value": "חשבונית",
+    "source_text": "חשבונית",
+    "page": 1
+  },
+  "vendor_name": {
+    "value": "תוכנה בע\"מ",
+    "source_text": "תוכנה בע\"מ",
+    "page": 1
+  },
+  "document_date": {
+    "value": "20/03/2026",
+    "source_text": "תאריך 20/03/2026",
+    "page": 1
+  },
+  "total": {
+    "value": "30.00 USD",
+    "source_text": "סה\"כ 30.00 USD",
+    "page": 1
+  },
+  "subtotal": null,
+  "tax": null,
+  "tip": null,
+  "currency": {
+    "value": "USD",
+    "source_text": "סה\"כ 30.00 USD",
+    "page": 1
+  },
+  "document_number": {
+    "value": "778",
+    "source_text": "מס' 778",
+    "page": 1
+  }
+}
