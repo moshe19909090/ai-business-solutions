@@ -1,7 +1,8 @@
 # Bookkeeping Exception Assistant
 
-> **Status: Phase 5 of 7 (review rules and report).** Not yet runnable
-> as a service, and there is no OpenAI integration yet.
+> **Status: runnable demo (MVP).** Local web app with live OpenAI document reading, an offline
+> replay mode, English and Hebrew reports, and USD or ILS accounts. Synthetic data only. Not a
+> production, multi-user or secured service. See [Limitations](#limitations).
 
 A local tool for independent US bookkeeping firms. You give it one client's bank-transaction
 export plus supporting documents (receipts, invoices). It returns a list of transactions and
@@ -29,6 +30,51 @@ documents that **need human review**:
   Ambiguous formats such as `1.234,56` are rejected, never guessed.
 - **Every finding carries evidence**, labelled by provenance: bank export, AI extraction, or
   computed.
+
+## Quick start (demo)
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+
+```bash
+cd solutions/bookkeeping-assistant
+uv sync
+cp .env.example .env          # then edit it (see below)
+uv run uvicorn bookkeeping_assistant.api:create_app_from_env --factory --port 8000
+# open http://localhost:8000
+```
+
+In the page: choose a demo set, click **Load demo set**, then **Run Review**. Or upload your own
+transactions CSV and receipts (PDF, JPG, PNG).
+
+**Offline mode (default, no key):** `EXTRACTOR=fake` replays recorded readings of the bundled
+demo documents. The page says so in a banner. Any other file cannot be read in this mode.
+
+**Live mode:** set in `.env`
+
+```
+EXTRACTOR=openai
+OPENAI_API_KEY=sk-...        # stays on the server; git-ignored
+OPENAI_MODEL=gpt-4o-mini     # any vision model with structured outputs (Responses API)
+```
+
+Each unique document is one API request (an unchanged file is not sent twice per server run).
+Optional real-API check: `RUN_LIVE_TESTS=1 uv run pytest tests/live -m live`.
+
+Demo walkthrough: [docs/demo-script.md](docs/demo-script.md). Before a real pilot:
+[docs/pilot-checklist.md](docs/pilot-checklist.md).
+
+API (also at `/api/docs`): `POST /api/reviews` (multipart: `transactions`, `documents[]`,
+`account_currency`, `date_order`, `locale`, ILS thresholds) returns a job id;
+`GET /api/reviews/{id}` for status and result; `GET /api/reviews/{id}/report.csv|json`.
+
+## Limitations
+
+- Local demo: no login, no persistence (reviews live in memory), one account per review.
+- Uploaded documents are sent to OpenAI in live mode. Use synthetic or consented data only.
+- A bare `$` on a document is never assumed to be USD, so receipts that print only `$` get a
+  low-priority "currency not confirmed" note. This is deliberate and is a pilot decision.
+- No currency conversion. English and Hebrew only. Scores are heuristics, not probabilities.
+- Live extraction accuracy on real-world receipts has not been measured yet.
 
 ## Development
 
@@ -63,6 +109,10 @@ src/bookkeeping_assistant/
   text.py       language-agnostic text handling (Unicode normalization, scripts)
   validation.py review rules that produce findings
   review.py     builds the ReviewReport
+  settings.py   environment settings; extraction/openai_extractor.py is the live reader
+  pipeline.py   CSV + documents -> extraction -> report;  export.py: CSV export
+  api.py, static/index.html   FastAPI app and the single-page demo UI
+demo/         synthetic datasets (tools/generate_demo.py regenerates them)
 docs/         contracts, report contract, RTL UI requirements
 tests/unit/   unit tests for the above
 tests/fixtures/  synthetic test data only
