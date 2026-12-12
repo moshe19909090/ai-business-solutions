@@ -19,12 +19,21 @@ from bookkeeping_assistant.ingestion import IngestedDocument
 _FIXTURE_NAME: Final = re.compile(r"[0-9a-f]{64}\.json")
 
 
+class ExtractorConfigurationError(Exception):
+    """The extractor cannot work at all (missing or rejected API key, unknown model).
+
+    Unlike a per-document failure this is raised, because reporting every document as
+    "incomplete" would hide a setup problem behind a plausible-looking report.
+    """
+
+
 class Extractor(Protocol):
     """Reads one document into a `DocumentExtraction`.
 
     Contract:
     - Per-document problems (unreadable file, refusal, timeout, invalid output) are returned as
       `ExtractionResult(status=FAILED)`, never raised. One bad document must not fail a review.
+    - Setup problems that affect every document raise `ExtractorConfigurationError`.
     - The output is untrusted. Callers interpret it only through deterministic normalization.
     """
 

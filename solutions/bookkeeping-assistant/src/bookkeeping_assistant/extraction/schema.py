@@ -68,12 +68,23 @@ class ExtractionStatus(StrEnum):
 
 
 class ExtractionErrorCode(StrEnum):
-    """Why an extraction failed. Phase 6 adds provider-specific codes (refusal, timeout, ...)."""
+    """Why an extraction failed. Per-document problems only: a bad API key or model name is a
+    configuration error and aborts the review instead (`ExtractorConfigurationError`)."""
 
     INVALID_OUTPUT = "invalid_output"
     """The extractor returned output that does not match `DocumentExtraction`."""
     NO_FIXTURE = "no_fixture"
     """`FakeExtractor` has no fixture for this document."""
+    REFUSAL = "refusal"
+    """The model declined to read the document."""
+    INCOMPLETE_OUTPUT = "incomplete_output"
+    """The model stopped before finishing (output limit or content filter)."""
+    PROVIDER_ERROR = "provider_error"
+    """The provider rejected this document or failed (corrupt file, server error)."""
+    RATE_LIMITED = "rate_limited"
+    """The provider kept rate-limiting this request after retries."""
+    TIMEOUT = "timeout"
+    """The provider did not answer in time, or the connection failed, after retries."""
 
 
 class ExtractionResult(DomainModel):
