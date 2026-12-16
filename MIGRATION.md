@@ -7,7 +7,7 @@ Repo: https://github.com/moshe19909090/ai-business-solutions
 
 | Branch | Commit | Notes |
 |---|---|---|
-| `ml/mvp` | `173bcac` | **Latest work.** Completed demo: OpenAI extraction, FastAPI, UI, datasets, docs. Contains every other branch below. |
+| `ml/mvp` | tip (code = `173bcac`; later commits only add this file) | **Latest work.** Completed demo: OpenAI extraction, FastAPI, UI, datasets, docs. Contains every other branch below. |
 | `main` | `1a5bd22` | Original stable branch (not merged with MVP; deliberately left alone). |
 | `ml/contracts` | `ff942a1` | Phase 5 shared contracts |
 | `ml/integration` | `63d2ff2` | Multilingual validation/reporting integration |
@@ -66,7 +66,7 @@ There are no project-level CLAUDE.md or AGENTS.md files in the repo.
 ## 7. OpenAI / `.env`
 `.env` is git-ignored. Needed values: `EXTRACTOR=openai`, `OPENAI_API_KEY`, `OPENAI_MODEL` (plan: `gpt-5.4-mini`; fallback/baseline `gpt-4o-mini`), optional `OPENAI_REASONING_EFFORT=low` (reasoning models only). Prefer creating a new key on the OpenAI dashboard and revoking the old one after the migration. Never commit `.env`.
 
-## 8. Verified state (old Mac, 2026-12-16, `ml/mvp@173bcac`)
+## 8. Verified state (old Mac, 2026-12-16, `ml/mvp` code at `173bcac`)
 `uv run pytest -q`: 1573 passed, 5 skipped (live tests need a key). `ruff check`: clean. `mypy src tests`: clean (strict).
 Limitations: live OpenAI extraction on real receipts has **not been measured**; no auth or persistence (in-memory reviews); the demo is for synthetic or consented data only.
 
@@ -79,7 +79,7 @@ RUN_LIVE_TESTS=1 OPENAI_API_KEY=... OPENAI_MODEL=gpt-5.4-mini uv run pytest test
 Then try the UI in `EXTRACTOR=openai` mode on the demo datasets (USD/English and ILS/Hebrew), and compare against `gpt-4o-mini`. See `docs/pilot-checklist.md` and `docs/demo-script.md`. Decide afterwards whether `ml/mvp` should merge to `main`. Do not start new features before this check.
 
 ## 10. Checklist for the new Mac
-- [ ] `git branch -r` shows 8 branches; `git log -1 --format=%h ml/mvp` = `173bcac`
+- [ ] `git branch -r` shows 8 branches; `git log --oneline -3 ml/mvp` includes `173bcac`
 - [ ] `uv sync && uv run pytest -q` → 1573 passed, 5 skipped
 - [ ] `ruff check .` and `mypy src tests` are clean
 - [ ] App starts and the offline demo set runs at http://localhost:8000
